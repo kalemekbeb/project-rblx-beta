@@ -25,10 +25,10 @@ Config.DUNGEON = {
 }
 
 Config.DARKNESS = {
-	START_DELAY = 10,
-	SHRINK_RATE = 1,
+	START_DELAY = 8,
+	SHRINK_RATE = 4,
 	KILL_CHECK_INTERVAL = 0.2,
-	INITIAL_OFFSET = -40,
+	INITIAL_OFFSET = -15, -- wall starts at the spawn room's west wall
 	WARNING_DISTANCE = 40,
 }
 

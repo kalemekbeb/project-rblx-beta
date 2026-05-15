@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \"import ast; print\\('syntax ok'\\)\")",
+      "Bash(python \"C:\\\\Users\\\\Kalef\\\\OneDrive\\\\Desktop\\\\personal projects\\\\project-rblx-beta\\\\playtest_runner.py\" --help)",
+      "Bash(cmd //c \"C:\\\\tmp\\\\python_installer.exe /quiet InstallAllUsers=0 PrependPath=1 Include_test=0 Include_doc=0\")",
+      "Bash(cygpath -w /tmp/python_installer.exe)",
+      "Bash(cmd //c '__TRACKED_VAR__ /quiet InstallAllUsers=0 PrependPath=1 Include_test=0 Include_doc=0')",
+      "Bash(export PATH=\"$PATH:/c/Users/Kalef/AppData/Local/Programs/Python/Python311\")",
+      "Bash(python playtest_runner.py)",
+      "Bash(git commit -m ' *)",
+      "Bash(git push *)"
+    ]
+  }
+}

@@ -34,6 +34,7 @@ local DarknessUpdatedEvent: RemoteEvent? = nil
 local active = false
 local generation = 0
 local wallX: number? = nil
+local wallPart: Part? = nil
 
 -- (Re)use a RemoteEvent under ReplicatedStorage.Shared. Same pattern as the
 -- other systems' shared events.
@@ -60,6 +61,10 @@ local function tick(rate: number, interval: number): number
 
 	if DarknessUpdatedEvent then
 		DarknessUpdatedEvent:FireAllClients(wallX)
+	end
+
+	if wallPart then
+		wallPart.CFrame = CFrame.new(wallX :: number, 0, 0)
 	end
 
 	local livingCount = 0
@@ -103,6 +108,19 @@ function DarknessManager.start(spawnCFrame: CFrame)
 
 	DarknessUpdatedEvent = getOrCreateSharedRemote("DarknessUpdated")
 
+	local part = Instance.new("Part")
+	part.Name = "DarknessWall"
+	part.Anchored = true
+	part.CanCollide = false
+	part.CastShadow = false
+	part.Size = Vector3.new(20, 4000, 4000)
+	part.Color = Color3.fromRGB(255, 0, 0)
+	part.Material = Enum.Material.Neon
+	part.Transparency = 0
+	part.CFrame = CFrame.new(0, -10000, 0)
+	part.Parent = workspace
+	wallPart = part
+
 	local spawnX = spawnCFrame.Position.X
 
 	task.spawn(function()
@@ -113,6 +131,9 @@ function DarknessManager.start(spawnCFrame: CFrame)
 		end
 
 		wallX = spawnX + Config.DARKNESS.INITIAL_OFFSET
+		if wallPart then
+			wallPart.CFrame = CFrame.new(wallX :: number, 0, 0)
+		end
 
 		local interval = Config.DARKNESS.KILL_CHECK_INTERVAL
 		local rate = Config.DARKNESS.SHRINK_RATE
@@ -149,6 +170,11 @@ function DarknessManager.stop()
 	active = false
 	generation += 1
 	wallX = nil
+
+	if wallPart then
+		wallPart:Destroy()
+		wallPart = nil
+	end
 
 	if DarknessUpdatedEvent then
 		DarknessUpdatedEvent:FireAllClients(CLEAR_SENTINEL)

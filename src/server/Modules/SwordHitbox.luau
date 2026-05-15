@@ -177,6 +177,11 @@ end
 -- params: attacker, tool
 -- returns: nothing
 local function runSwing(attacker: Player, tool: Tool)
+	local attackerChar = attacker.Character
+	if not attackerChar then
+		return
+	end
+
 	local segments: { BasePart } = {}
 	for _, descendant in ipairs(tool:GetDescendants()) do
 		if descendant:IsA("BasePart") and CollectionService:HasTag(descendant, HIT_SEGMENT_TAG) then
@@ -189,7 +194,7 @@ local function runSwing(attacker: Player, tool: Tool)
 
 	local raycastParams = RaycastParams.new()
 	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
-	raycastParams.FilterDescendantsInstances = { attacker.Character :: Instance }
+	raycastParams.FilterDescendantsInstances = { attackerChar }
 	raycastParams.IgnoreWater = true
 
 	local alreadyHit: { [Humanoid]: boolean } = {}
@@ -244,6 +249,7 @@ local function onSwingRequested(player: Player)
 	end
 	lastSwingTime[player] = now
 
+	print(string.format("[SwordHitbox] %s swings (tool=%s)", player.Name, tool.Name))
 	task.spawn(runSwing, player, tool)
 end
 
@@ -259,7 +265,8 @@ function SwordHitbox.init()
 
 	SwordSwingEvent = getOrCreateSharedRemote("SwordSwingEvent")
 	HitFeedbackEvent = getOrCreateSharedRemote("HitFeedbackEvent")
-(SwordSwingEvent :: RemoteEvent).OnServerEvent:Connect(onSwingRequested)
+	local swingEvent = SwordSwingEvent :: RemoteEvent
+	swingEvent.OnServerEvent:Connect(onSwingRequested)
 	Players.PlayerRemoving:Connect(function(player)
 		lastSwingTime[player] = nil
 	end)
