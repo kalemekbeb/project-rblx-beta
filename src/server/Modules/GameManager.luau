@@ -1,0 +1,526 @@
+--!strict
+-- GameManager.luau (ModuleScript)
+-- Server-authoritative run lifecycle for Dungeon Sprint.
+-- Public surface: GameManager.init(), GameManager.getState(), GameManager.getBestTime().
+--
+-- State machine (loops forever):
+--   WAITING  — fewer than MAX_PLAYERS connected; idle.
+--   STARTING — countdown running; cancels back to WAITING if a player leaves.
+--   RUNNING  — dungeon generated, players spawned, timer ticking, win/lose checks live.
+--   ENDED    — result announced to all clients; brief display window before CLEANUP.
+--   CLEANUP  — destroy dungeon, stop darkness, respawn players in lobby; loops to WAITING.
+--
+-- Win: a living player Touches a CollectionService-tagged "ExitTile" part.
+-- Lose: all living players are dead or have disconnected.
+-- One player reaching the exit wins for the team. Disconnect counts as death.
+--
+-- Phase 4 (DungeonGenerator) and Phase 5 (DarknessManager) are pcall-guarded sibling
+-- module requires that no-op when those modules don't exist yet.
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+
+local EXIT_TILE_TAG = "ExitTile"
+local SPECTATOR_CFRAME = CFrame.new(0, -500, 0)
+-- TODO Phase 4: lobby CFrame should come from DungeonGenerator or Workspace.SpawnLocation.
+local LOBBY_SPAWN_CFRAME = CFrame.new(0, 5, 0)
+
+local STATE = {
+	WAITING = "WAITING",
+	STARTING = "STARTING",
+	RUNNING = "RUNNING",
+	ENDED = "ENDED",
+}
+
+type RunResult = {
+	won: boolean,
+	winner: Player?,
+	runTime: number,
+}
+
+type DungeonGenResult = {
+	spawnCFrame: CFrame,
+	exitPart: BasePart?,
+}
+
+local GameManager = {}
+
+-- Module-scope state
+local currentState: string = STATE.WAITING
+local bestTime: number? = nil
+local runStartTime: number? = nil
+local winnerPlayer: Player? = nil
+local livingPlayers: { [Player]: boolean } = {}
+local runConnections: { RBXScriptConnection } = {}
+local RunEndedEvent: RemoteEvent? = nil
+local RunStateChangedEvent: RemoteEvent? = nil
+local initialized = false
+
+--==========================================================
+-- RemoteEvent setup
+--==========================================================
+
+-- (Re)use a RemoteEvent under ReplicatedStorage.Shared.
+-- params: name
+-- returns: the existing or newly-created RemoteEvent
+local function getOrCreateSharedRemote(name: string): RemoteEvent
+	local existing = Shared:FindFirstChild(name)
+	if existing and existing:IsA("RemoteEvent") then
+		return existing
+	end
+	local event = Instance.new("RemoteEvent")
+	event.Name = name
+	event.Parent = Shared
+	return event
+end
+
+--==========================================================
+-- State transitions
+--==========================================================
+
+-- Update currentState and broadcast the change via RunStateChangedEvent.
+-- startTime is supplied on the RUNNING transition so HUD clients can compute
+-- elapsed time locally without per-tick server broadcasts.
+-- params: newState, startTime
+local function setState(newState: string, startTime: number?)
+	currentState = newState
+	if RunStateChangedEvent then
+		RunStateChangedEvent:FireAllClients(newState, startTime)
+	end
+end
+
+--==========================================================
+-- Phase 4 / 5 stub bridges (pcall-guarded sibling requires)
+--==========================================================
+
+-- Try to require a sibling module by name. Returns the module table or nil.
+-- Wrapped in pcall so a missing or broken sibling never crashes GameManager.
+-- params: name
+-- returns: module table, or nil
+local function tryRequireSibling(name: string): { [string]: any }?
+	local sibling = script.Parent:FindFirstChild(name)
+	if not sibling then
+		return nil
+	end
+	local ok, mod = pcall(require, sibling)
+	if not ok or type(mod) ~= "table" then
+		return nil
+	end
+	return mod
+end
+
+-- Call DungeonGenerator.generate() if it exists; otherwise return a default stub.
+-- params: none
+-- returns: DungeonGenResult — the entrance CFrame and (optionally) the exit Part
+local function generateDungeon(): DungeonGenResult
+	local mod = tryRequireSibling("DungeonGenerator")
+	if mod and type(mod.generate) == "function" then
+		local ok, result = pcall(mod.generate)
+		if ok and type(result) == "table" and typeof(result.spawnCFrame) == "CFrame" then
+			return result
+		end
+	end
+	return {
+		spawnCFrame = LOBBY_SPAWN_CFRAME,
+		exitPart = nil,
+	}
+end
+
+-- Call DungeonGenerator.destroy() and resetLighting() if they exist. No-op otherwise.
+-- Both happen in CLEANUP so the lobby returns to default lighting between runs.
+local function cleanupDungeon()
+	local mod = tryRequireSibling("DungeonGenerator")
+	if not mod then
+		return
+	end
+	if type(mod.destroy) == "function" then
+		pcall(mod.destroy)
+	end
+	if type(mod.resetLighting) == "function" then
+		pcall(mod.resetLighting)
+	end
+end
+
+-- Call DungeonGenerator.setDungeonLighting() if it exists. No-op otherwise.
+-- Invoked from doRun() right after generation so the dungeon atmosphere applies
+-- before players are teleported in.
+local function setDungeonLighting()
+	local mod = tryRequireSibling("DungeonGenerator")
+	if mod and type(mod.setDungeonLighting) == "function" then
+		pcall(mod.setDungeonLighting)
+	end
+end
+
+-- Call DarknessManager.start(spawnCFrame) if it exists. No-op otherwise.
+-- DarknessManager needs the entrance CFrame so the wall can be positioned
+-- behind the spawn (Config.DARKNESS.INITIAL_OFFSET studs west of spawn.X).
+local function startDarkness(spawnCFrame: CFrame)
+	local mod = tryRequireSibling("DarknessManager")
+	if mod and type(mod.start) == "function" then
+		pcall(mod.start, spawnCFrame)
+	end
+end
+
+-- Call DarknessManager.stop() if it exists. No-op otherwise.
+local function stopDarkness()
+	local mod = tryRequireSibling("DarknessManager")
+	if mod and type(mod.stop) == "function" then
+		pcall(mod.stop)
+	end
+end
+
+--==========================================================
+-- Helpers
+--==========================================================
+
+-- Track a connection so it can be disconnected at run-end. Connections registered here
+-- only live for the current run.
+local function trackConn(conn: RBXScriptConnection)
+	table.insert(runConnections, conn)
+end
+
+-- Disconnect every per-run connection. Called at the tail of doRun().
+local function clearConnections()
+	for _, conn in ipairs(runConnections) do
+		conn:Disconnect()
+	end
+	table.clear(runConnections)
+end
+
+-- Return a CFrame for the lobby spawn. Prefers Workspace.SpawnLocation if one exists,
+-- otherwise falls back to the LOBBY_SPAWN_CFRAME constant.
+local function getLobbyCFrame(): CFrame
+	local spawnLoc = Workspace:FindFirstChildOfClass("SpawnLocation")
+	if spawnLoc then
+		return spawnLoc.CFrame * CFrame.new(0, 5, 0)
+	end
+	return LOBBY_SPAWN_CFRAME
+end
+
+-- Move a dead player's character under the map after a brief delay so the death animation
+-- plays first. Guards against firing after RUNNING ends or after cleanup has respawned
+-- the player (in which case player.Character no longer matches the dead body).
+-- params: player, deadChar
+local function makeSpectator(player: Player, deadChar: Model)
+	task.wait(0.5)
+	if currentState ~= STATE.RUNNING then
+		return
+	end
+	if player.Character ~= deadChar then
+		return
+	end
+	if deadChar.Parent then
+		deadChar:PivotTo(SPECTATOR_CFRAME)
+	end
+end
+
+--==========================================================
+-- WAITING
+--==========================================================
+
+-- Yield until MAX_PLAYERS players are connected.
+local function waitForPlayers()
+	while #Players:GetPlayers() < Config.GAME.MAX_PLAYERS do
+		task.wait(0.5)
+	end
+end
+
+--==========================================================
+-- STARTING
+--==========================================================
+
+-- Countdown that cancels back to WAITING if a player leaves.
+-- params: none
+-- returns: true if countdown completed with MAX_PLAYERS present, false if cancelled
+local function doCountdown(): boolean
+	local elapsed = 0
+	local tick = 0.25
+	while elapsed < Config.GAME.COUNTDOWN_DURATION do
+		task.wait(tick)
+		elapsed += tick
+		if #Players:GetPlayers() < Config.GAME.MAX_PLAYERS then
+			return false
+		end
+	end
+	return true
+end
+
+--==========================================================
+-- RUNNING — death, exit, disconnect hooks
+--==========================================================
+
+-- Hook a single player's death. On death, marks the player non-living, moves their
+-- corpse to spectator, and fires runDoneSignal if no living players remain.
+local function hookPlayerDeath(player: Player, runDoneSignal: BindableEvent)
+	local char = player.Character
+	if not char then
+		return
+	end
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if not humanoid then
+		return
+	end
+
+	local conn: RBXScriptConnection? = nil
+	conn = humanoid.Died:Connect(function()
+		if conn then
+			conn:Disconnect()
+		end
+		if currentState ~= STATE.RUNNING then
+			return
+		end
+		if not livingPlayers[player] then
+			return
+		end
+
+		livingPlayers[player] = nil
+		local deadChar = player.Character
+		if deadChar then
+			task.spawn(makeSpectator, player, deadChar)
+		end
+
+		if next(livingPlayers) == nil then
+			runDoneSignal:Fire()
+		end
+	end)
+	if conn then
+		trackConn(conn)
+	end
+end
+
+-- Hook a single ExitTile-tagged BasePart's Touched event. The first living player to
+-- touch any ExitTile wins for the team.
+local function hookExitPart(part: Instance, runDoneSignal: BindableEvent)
+	if not part:IsA("BasePart") then
+		return
+	end
+	local conn = part.Touched:Connect(function(hit: BasePart)
+		if currentState ~= STATE.RUNNING then
+			return
+		end
+		if winnerPlayer then
+			return
+		end
+		local model = hit:FindFirstAncestorOfClass("Model")
+		if not model then
+			return
+		end
+		local player = Players:GetPlayerFromCharacter(model)
+		if not player or not livingPlayers[player] then
+			return
+		end
+
+		winnerPlayer = player
+		runDoneSignal:Fire()
+	end)
+	trackConn(conn)
+end
+
+-- Disconnect mid-run counts as elimination. If the disconnecting player was the last
+-- living one, the run ends in a wipe.
+local function hookDisconnects(runDoneSignal: BindableEvent)
+	local conn = Players.PlayerRemoving:Connect(function(player)
+		if currentState ~= STATE.RUNNING then
+			return
+		end
+		if not livingPlayers[player] then
+			return
+		end
+		livingPlayers[player] = nil
+		if next(livingPlayers) == nil then
+			runDoneSignal:Fire()
+		end
+	end)
+	trackConn(conn)
+end
+
+-- Drive a single run from dungeon-gen through win/wipe resolution.
+-- params: none
+-- returns: RunResult — { won, winner, runTime }
+local function doRun(): RunResult
+	winnerPlayer = nil
+	livingPlayers = {}
+	runStartTime = os.clock()
+	setState(STATE.RUNNING, runStartTime)
+
+	local dungeon = generateDungeon()
+	setDungeonLighting()
+
+	-- Death is permanent for the run; disabling auto-respawn keeps dead bodies in place
+	-- until CLEANUP explicitly respawns everyone.
+	Players.CharacterAutoLoads = false
+
+	-- Spawn every connected player at the dungeon entrance. Players who joined during
+	-- STARTING already had a character (CharacterAutoLoads was still true); LoadCharacter
+	-- is a safety net in case any are missing.
+	for _, player in ipairs(Players:GetPlayers()) do
+		if not player.Character then
+			player:LoadCharacter()
+			player.CharacterAdded:Wait()
+		end
+		local char = player.Character
+		if char then
+			char:PivotTo(dungeon.spawnCFrame)
+			livingPlayers[player] = true
+		end
+	end
+
+	-- Edge case: nobody spawned successfully. Avoid hanging the loop forever.
+	if next(livingPlayers) == nil then
+		return { won = false, winner = nil, runTime = 0 }
+	end
+
+	local runDoneSignal = Instance.new("BindableEvent")
+
+	for player in pairs(livingPlayers) do
+		hookPlayerDeath(player, runDoneSignal)
+	end
+
+	for _, part in ipairs(CollectionService:GetTagged(EXIT_TILE_TAG)) do
+		hookExitPart(part, runDoneSignal)
+	end
+	-- Also catch ExitTile parts tagged after the run starts (e.g., dungeon parts that
+	-- stream in slightly after generate() returns).
+	trackConn(CollectionService:GetInstanceAddedSignal(EXIT_TILE_TAG):Connect(function(part)
+		hookExitPart(part, runDoneSignal)
+	end))
+
+	hookDisconnects(runDoneSignal)
+
+	startDarkness(dungeon.spawnCFrame)
+
+	runDoneSignal.Event:Wait()
+
+	stopDarkness()
+	clearConnections()
+	runDoneSignal:Destroy()
+
+	local runTime = os.clock() - (runStartTime or os.clock())
+	return {
+		won = winnerPlayer ~= nil,
+		winner = winnerPlayer,
+		runTime = runTime,
+	}
+end
+
+--==========================================================
+-- ENDED
+--==========================================================
+
+-- Update best time on a win, then notify clients and print a server-side placeholder
+-- (the real HUD lands in Phase 6).
+local function announceResult(result: RunResult)
+	if result.won and (bestTime == nil or result.runTime < bestTime) then
+		bestTime = result.runTime
+	end
+
+	print(string.format(
+		"[GameManager] Run ended. won=%s winner=%s time=%.2fs best=%s",
+		tostring(result.won),
+		result.winner and result.winner.Name or "none",
+		result.runTime,
+		bestTime and string.format("%.2fs", bestTime) or "n/a"
+	))
+
+	if RunEndedEvent then
+		RunEndedEvent:FireAllClients({
+			won = result.won,
+			winner = result.winner,
+			runTime = result.runTime,
+			bestTime = bestTime,
+		})
+	end
+end
+
+--==========================================================
+-- CLEANUP
+--==========================================================
+
+-- Tear down whatever Phase 4/5 deposited into Workspace, then respawn all players in
+-- the lobby. Re-enables CharacterAutoLoads so future joins spawn normally.
+local function cleanupRun()
+	cleanupDungeon()
+
+	Players.CharacterAutoLoads = true
+
+	local lobbyCFrame = getLobbyCFrame()
+	for _, player in ipairs(Players:GetPlayers()) do
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not char or not hum or hum.Health <= 0 then
+			player:LoadCharacter()
+		else
+			char:PivotTo(lobbyCFrame)
+		end
+	end
+
+	runStartTime = nil
+	winnerPlayer = nil
+	livingPlayers = {}
+end
+
+--==========================================================
+-- Master loop
+--==========================================================
+
+-- Forever-looping state machine. Each iteration is one complete run cycle.
+local function gameLoop()
+	while true do
+		setState(STATE.WAITING)
+		waitForPlayers()
+
+		setState(STATE.STARTING)
+		local startedOk = doCountdown()
+		if not startedOk then
+			continue
+		end
+
+		-- doRun() calls setState(RUNNING, runStartTime) internally so the
+		-- broadcast carries the run's start timestamp for the HUD timer.
+		local result = doRun()
+
+		setState(STATE.ENDED)
+		announceResult(result)
+		task.wait(Config.GAME.END_DISPLAY_DURATION)
+		cleanupRun()
+	end
+end
+
+--==========================================================
+-- Public API
+--==========================================================
+
+-- Wire up the RunEndedEvent and kick off the master state loop.
+-- Safe to call multiple times; subsequent calls are no-ops.
+-- params: none
+-- returns: nothing
+function GameManager.init()
+	if initialized then
+		return
+	end
+	initialized = true
+
+	RunEndedEvent = getOrCreateSharedRemote("RunEndedEvent")
+	RunStateChangedEvent = getOrCreateSharedRemote("RunStateChanged")
+
+	task.spawn(gameLoop)
+end
+
+-- Read-only accessor for the current state machine value.
+-- returns: one of STATE.* string literals
+function GameManager.getState(): string
+	return currentState
+end
+
+-- Read-only accessor for the in-memory best run time (nil if no win yet this session).
+-- returns: best time in seconds, or nil
+function GameManager.getBestTime(): number?
+	return bestTime
+end
+
+return GameManager

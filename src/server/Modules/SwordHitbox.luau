@@ -1,0 +1,268 @@
+--!strict
+-- SwordHitbox.luau (ModuleScript)
+-- Server-authoritative sword hitbox. Public surface: SwordHitbox.init().
+-- After init: clients fire SwordSwingEvent on Tool.Activated; this module
+-- validates the request, runs per-frame raycasts from each "HitSegment"-tagged
+-- part for SWING_DURATION seconds, applies damage via Humanoid:TakeDamage, and
+-- fires HitFeedbackEvent back to the attacker for client VFX/SFX.
+-- Damage is never trusted from the client.
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Config = require(Shared:WaitForChild("Config"))
+local Types = require(Shared:WaitForChild("Types"))
+
+type HitResult = Types.HitResult
+
+local HIT_SEGMENT_TAG = "HitSegment"
+local SEGMENT_TYPE_ATTR = "SegmentType"
+
+local SwordHitbox = {}
+
+-- Per-Player cooldown table. Keyed by the Player Instance — NOT by Tool —
+-- so dropping and re-equipping the sword cannot reset the swing cooldown.
+local lastSwingTime: { [Player]: number } = {}
+
+-- RemoteEvent refs assigned during init(); kept as module-scope upvalues so the
+-- raycast/swing helpers defined below can fire HitFeedbackEvent post-init.
+local SwordSwingEvent: RemoteEvent? = nil
+local HitFeedbackEvent: RemoteEvent? = nil
+
+local initialized = false
+
+-- (Re)use a RemoteEvent under ReplicatedStorage.Shared. Centralized so both the
+-- inbound swing event and the outbound feedback event live in the same place.
+-- params: name
+-- returns: the existing or newly-created RemoteEvent
+local function getOrCreateSharedRemote(name: string): RemoteEvent
+	local existing = Shared:FindFirstChild(name)
+	if existing and existing:IsA("RemoteEvent") then
+		return existing
+	end
+	local event = Instance.new("RemoteEvent")
+	event.Name = name
+	event.Parent = Shared
+	return event
+end
+
+-- True when `tool` is the player's currently-equipped tool (parented to Character,
+-- not Backpack). Used as a validation gate and to abort a swing mid-flight if the
+-- player un-equips.
+-- params: player, tool
+-- returns: boolean
+local function isToolEquipped(player: Player, tool: Tool?): boolean
+	if not tool or not tool:IsA("Tool") then
+		return false
+	end
+	local char = player.Character
+	if not char then
+		return false
+	end
+	return tool.Parent == char
+end
+
+-- Find the player's currently-equipped sword Tool by scanning Character for a
+-- Tool with at least one HitSegment-tagged BasePart descendant.
+-- params: player
+-- returns: the equipped sword Tool, or nil
+local function findEquippedSword(player: Player): Tool?
+	local char = player.Character
+	if not char then
+		return nil
+	end
+	for _, child in ipairs(char:GetChildren()) do
+		if child:IsA("Tool") then
+			for _, descendant in ipairs(child:GetDescendants()) do
+				if descendant:IsA("BasePart") and CollectionService:HasTag(descendant, HIT_SEGMENT_TAG) then
+					return child
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- Map a SegmentType attribute string to its Config damage multiplier.
+-- params: segmentType
+-- returns: multiplier (0 for unknown types — caller treats as no-damage)
+local function multiplierFor(segmentType: string): number
+	if segmentType == "tip" then
+		return Config.SWORD.TIP_MULTIPLIER
+	elseif segmentType == "mid" then
+		return Config.SWORD.MID_MULTIPLIER
+	elseif segmentType == "base" then
+		return Config.SWORD.BASE_MULTIPLIER
+	end
+	return 0
+end
+
+-- True when victimHumanoid belongs to a different Player than attacker.
+-- Co-op only: any other Player counts as friendly when FRIENDLY_FIRE is off.
+-- Phase 3+ should replace this with a PlayerData.team check from Types.
+-- params: attacker, victimHumanoid
+-- returns: boolean
+local function isFriendlyPlayer(attacker: Player, victimHumanoid: Humanoid): boolean
+	local victimChar = victimHumanoid.Parent
+	if not victimChar then
+		return false
+	end
+	local victimPlayer = Players:GetPlayerFromCharacter(victimChar :: Instance)
+	if not victimPlayer or victimPlayer == attacker then
+		return false
+	end
+	return true
+end
+
+-- Cast a single short raycast outward from a HitSegment part and resolve into a
+-- HitResult. Applies damage as a side effect on a confirmed hit and fires
+-- HitFeedbackEvent to the attacker. alreadyHit dedupes Humanoids within a swing.
+-- params: attacker, segment, raycastParams, alreadyHit
+-- returns: HitResult describing this single ray's outcome
+local function raycastSegment(
+	attacker: Player,
+	segment: BasePart,
+	raycastParams: RaycastParams,
+	alreadyHit: { [Humanoid]: boolean }
+): HitResult
+	local origin = segment.Position
+	local direction = segment.CFrame.LookVector * Config.SWORD.SEGMENT_RAY_LENGTH
+
+	local result = workspace:Raycast(origin, direction, raycastParams)
+	if not result then
+		return { hit = false, damage = 0, hitPart = nil }
+	end
+
+	local hitPart = result.Instance
+	local model = hitPart:FindFirstAncestorOfClass("Model")
+	local humanoid = model and model:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return { hit = false, damage = 0, hitPart = hitPart }
+	end
+
+	if alreadyHit[humanoid] then
+		return { hit = false, damage = 0, hitPart = hitPart }
+	end
+
+	if not Config.SWORD.FRIENDLY_FIRE and isFriendlyPlayer(attacker, humanoid) then
+		return { hit = false, damage = 0, hitPart = hitPart }
+	end
+
+	local segmentType = segment:GetAttribute(SEGMENT_TYPE_ATTR)
+	if typeof(segmentType) ~= "string" then
+		return { hit = false, damage = 0, hitPart = hitPart }
+	end
+
+	local damage = Config.SWORD.BASE_DAMAGE * multiplierFor(segmentType :: string)
+	if damage <= 0 then
+		return { hit = false, damage = 0, hitPart = hitPart }
+	end
+
+	humanoid:TakeDamage(damage)
+	alreadyHit[humanoid] = true
+
+	if HitFeedbackEvent then
+		HitFeedbackEvent:FireClient(attacker, result.Position, segmentType :: string, damage)
+	end
+
+	return { hit = true, damage = damage, hitPart = hitPart }
+end
+
+-- Run a full swing: each Heartbeat frame, raycast every HitSegment for up to
+-- SWING_DURATION seconds. Aborts cleanly if the player un-equips, dies, or the
+-- tool is destroyed mid-swing.
+-- params: attacker, tool
+-- returns: nothing
+local function runSwing(attacker: Player, tool: Tool)
+	local segments: { BasePart } = {}
+	for _, descendant in ipairs(tool:GetDescendants()) do
+		if descendant:IsA("BasePart") and CollectionService:HasTag(descendant, HIT_SEGMENT_TAG) then
+			table.insert(segments, descendant)
+		end
+	end
+	if #segments == 0 then
+		return
+	end
+
+	local raycastParams = RaycastParams.new()
+	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+	raycastParams.FilterDescendantsInstances = { attacker.Character :: Instance }
+	raycastParams.IgnoreWater = true
+
+	local alreadyHit: { [Humanoid]: boolean } = {}
+	local deadline = os.clock() + Config.SWORD.SWING_DURATION
+
+	while os.clock() < deadline do
+		if not isToolEquipped(attacker, tool) then
+			break
+		end
+		local char = attacker.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not hum or hum.Health <= 0 then
+			break
+		end
+
+		for _, segment in ipairs(segments) do
+			if segment.Parent then
+				raycastSegment(attacker, segment, raycastParams, alreadyHit)
+			end
+		end
+
+		RunService.Heartbeat:Wait()
+	end
+end
+
+-- Validate a swing request from the client and dispatch the swing.
+-- All three checks (alive, equipped, cooldown elapsed) must pass; reject silently otherwise.
+-- params: player (Player is trusted from OnServerEvent; no client args accepted)
+-- returns: nothing
+local function onSwingRequested(player: Player)
+	local char = player.Character
+	if not char then
+		return
+	end
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then
+		return
+	end
+
+	local tool = findEquippedSword(player)
+	if not tool or not isToolEquipped(player, tool) then
+		return
+	end
+
+	local now = os.clock()
+	local last = lastSwingTime[player] or -math.huge
+	-- Cooldown is keyed by Player, not Tool: dropping and re-equipping the sword
+	-- intentionally does NOT reset cooldown. Stops an exploiter from spamming
+	-- equip/unequip to bypass the swing-rate cap.
+	if now - last < Config.SWORD.SWING_COOLDOWN then
+		return
+	end
+	lastSwingTime[player] = now
+
+	task.spawn(runSwing, player, tool)
+end
+
+-- Public entry point. Wires the RemoteEvents and server listeners.
+-- Safe to call multiple times; subsequent calls are no-ops.
+-- params: none
+-- returns: nothing
+function SwordHitbox.init()
+	if initialized then
+		return
+	end
+	initialized = true
+
+	SwordSwingEvent = getOrCreateSharedRemote("SwordSwingEvent")
+	HitFeedbackEvent = getOrCreateSharedRemote("HitFeedbackEvent")
+(SwordSwingEvent :: RemoteEvent).OnServerEvent:Connect(onSwingRequested)
+	Players.PlayerRemoving:Connect(function(player)
+		lastSwingTime[player] = nil
+	end)
+end
+
+return SwordHitbox

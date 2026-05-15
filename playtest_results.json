@@ -1,0 +1,622 @@
+[
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 25.433333333333334,
+        "deathRate": 0.0,
+        "avgCurrency": 18.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 5.0,
+        "deathRate": 0.0,
+        "avgCurrency": 2.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 41.55,
+        "deathRate": 0.0,
+        "avgCurrency": 5.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 40.42857142857142,
+        "deathRate": 0.0,
+        "avgCurrency": 8.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 40.0,
+        "deathRate": 0.0,
+        "avgCurrency": 36.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 30.482380952380954,
+    "overallAvgCurrency": 13.8,
+    "estimatedFPS": 35.150000000000006,
+    "roomCount": 4,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 4,
+      "ROOM_COUNT_MAX": 8,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 25.83333333333333,
+        "deathRate": 0.0,
+        "avgCurrency": 18.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 5.0,
+        "deathRate": 0.0,
+        "avgCurrency": 2.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 35.95,
+        "deathRate": 0.0,
+        "avgCurrency": 5.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 40.42857142857142,
+        "deathRate": 0.0,
+        "avgCurrency": 8.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 40.0,
+        "deathRate": 0.0,
+        "avgCurrency": 36.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 29.442380952380955,
+    "overallAvgCurrency": 13.8,
+    "estimatedFPS": 35.150000000000006,
+    "roomCount": 4,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 7,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 33.10000000000001,
+        "deathRate": 0.0,
+        "avgCurrency": 23.0,
+        "estimatedFPS": 28.500000000000004,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 6.363636363636365,
+        "deathRate": 0.0,
+        "avgCurrency": 2.0,
+        "estimatedFPS": 28.500000000000004,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 57.35,
+        "deathRate": 0.0,
+        "avgCurrency": 6.0,
+        "estimatedFPS": 28.500000000000004,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 50.714285714285715,
+        "deathRate": 0.0,
+        "avgCurrency": 10.0,
+        "estimatedFPS": 28.500000000000004,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 50.0,
+        "deathRate": 0.0,
+        "avgCurrency": 45.0,
+        "estimatedFPS": 28.500000000000004,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 39.505584415584416,
+    "overallAvgCurrency": 17.2,
+    "estimatedFPS": 28.500000000000007,
+    "roomCount": 5,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 6,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 19.766666666666666,
+        "deathRate": 0.0,
+        "avgCurrency": 13.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 3.636363636363637,
+        "deathRate": 0.0,
+        "avgCurrency": 1.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 28.95,
+        "deathRate": 0.0,
+        "avgCurrency": 3.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 30.142857142857117,
+        "deathRate": 0.0,
+        "avgCurrency": 6.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 28.4,
+        "deathRate": 0.0,
+        "avgCurrency": 27.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 22.179177489177484,
+    "overallAvgCurrency": 10.0,
+    "estimatedFPS": 41.8,
+    "roomCount": 3,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 5,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 27.166666666666668,
+        "deathRate": 0.0,
+        "avgCurrency": 18.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 5.0,
+        "deathRate": 0.0,
+        "avgCurrency": 2.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 40.75,
+        "deathRate": 0.0,
+        "avgCurrency": 5.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 40.42857142857142,
+        "deathRate": 0.0,
+        "avgCurrency": 8.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 39.6,
+        "deathRate": 0.0,
+        "avgCurrency": 36.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 30.58904761904762,
+    "overallAvgCurrency": 13.8,
+    "estimatedFPS": 35.150000000000006,
+    "roomCount": 4,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 4,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 25.433333333333334,
+        "deathRate": 0.0,
+        "avgCurrency": 18.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 5.0,
+        "deathRate": 0.0,
+        "avgCurrency": 2.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 38.35,
+        "deathRate": 0.0,
+        "avgCurrency": 5.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 40.42857142857142,
+        "deathRate": 0.0,
+        "avgCurrency": 8.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 39.4,
+        "deathRate": 0.0,
+        "avgCurrency": 36.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 29.722380952380956,
+    "overallAvgCurrency": 13.8,
+    "estimatedFPS": 35.150000000000006,
+    "roomCount": 4,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 4,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 26.1,
+        "deathRate": 0.0,
+        "avgCurrency": 18.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 5.0,
+        "deathRate": 0.0,
+        "avgCurrency": 2.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 40.35,
+        "deathRate": 0.0,
+        "avgCurrency": 5.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 40.42857142857142,
+        "deathRate": 0.0,
+        "avgCurrency": 8.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 39.2,
+        "deathRate": 0.0,
+        "avgCurrency": 36.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 30.215714285714288,
+    "overallAvgCurrency": 13.8,
+    "estimatedFPS": 35.150000000000006,
+    "roomCount": 4,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 4,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 19.233333333333334,
+        "deathRate": 0.0,
+        "avgCurrency": 13.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 3.636363636363637,
+        "deathRate": 0.0,
+        "avgCurrency": 1.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 32.15,
+        "deathRate": 0.0,
+        "avgCurrency": 3.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 30.142857142857117,
+        "deathRate": 0.0,
+        "avgCurrency": 6.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 29.0,
+        "deathRate": 0.0,
+        "avgCurrency": 27.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 22.83251082251082,
+    "overallAvgCurrency": 10.0,
+    "estimatedFPS": 41.8,
+    "roomCount": 3,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 4,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 26.099999999999998,
+        "deathRate": 0.0,
+        "avgCurrency": 18.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 5.0,
+        "deathRate": 0.0,
+        "avgCurrency": 2.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 43.95,
+        "deathRate": 0.0,
+        "avgCurrency": 5.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 40.42857142857142,
+        "deathRate": 0.0,
+        "avgCurrency": 8.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 39.8,
+        "deathRate": 0.0,
+        "avgCurrency": 36.0,
+        "estimatedFPS": 35.150000000000006,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 31.055714285714288,
+    "overallAvgCurrency": 13.8,
+    "estimatedFPS": 35.150000000000006,
+    "roomCount": 4,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 4,
+      "BASE_DAMAGE": 15
+    }
+  },
+  {
+    "archetypes": [
+      {
+        "name": "explorer",
+        "avgTimeSec": 19.233333333333334,
+        "deathRate": 0.0,
+        "avgCurrency": 13.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "speedrunner",
+        "avgTimeSec": 3.636363636363637,
+        "deathRate": 0.0,
+        "avgCurrency": 1.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "idler",
+        "avgTimeSec": 33.35,
+        "deathRate": 0.0,
+        "avgCurrency": 3.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "combat_focused",
+        "avgTimeSec": 30.142857142857117,
+        "deathRate": 0.0,
+        "avgCurrency": 6.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      },
+      {
+        "name": "economy_focused",
+        "avgTimeSec": 29.8,
+        "deathRate": 0.0,
+        "avgCurrency": 27.0,
+        "estimatedFPS": 41.8,
+        "deaths": 0,
+        "completions": 30
+      }
+    ],
+    "overallDeathRate": 0.0,
+    "overallAvgTimeSec": 23.232510822510818,
+    "overallAvgCurrency": 10.0,
+    "estimatedFPS": 41.8,
+    "roomCount": 3,
+    "configSnapshot": {
+      "SHRINK_RATE": 1,
+      "START_DELAY": 10,
+      "INITIAL_OFFSET": -40,
+      "ROOM_COUNT_MIN": 3,
+      "ROOM_COUNT_MAX": 4,
+      "BASE_DAMAGE": 15
+    }
+  }
+]
