@@ -23,6 +23,7 @@ export type RoomData = {
 export type DungeonGenResult = {
 	spawnCFrame: CFrame,
 	exitPart: BasePart,
+	wallStartCFrame: CFrame?,  -- west-column CFrame passed to DarknessManager.start()
 }
 
 return {}

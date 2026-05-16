@@ -46,6 +46,7 @@ type RunResult = {
 type DungeonGenResult = {
 	spawnCFrame: CFrame,
 	exitPart: BasePart?,
+	wallStartCFrame: CFrame?,
 }
 
 local GameManager = {}
@@ -392,7 +393,7 @@ local function doRun(): RunResult
 
 	hookDisconnects(runDoneSignal)
 
-	startDarkness(dungeon.spawnCFrame)
+	startDarkness(dungeon.wallStartCFrame or dungeon.spawnCFrame)
 
 	runDoneSignal.Event:Wait()
 
