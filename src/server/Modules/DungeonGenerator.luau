@@ -41,7 +41,7 @@ local NOOK_CHANCE    = 0.65
 local DUNGEON_BRICK_COLOR = BrickColor.new("Dark grey")
 
 -- Floor aesthetics — rocky grave texture with debris
-local FLOOR_LIFT     = 0.12  -- raises floor above default Baseplate to prevent z-fighting
+local FLOOR_LIFT     = 0.5   -- floor top = Y 0.5, exactly matching wall bottom (FLOOR_THICKNESS/2)
 local FLOOR_MATERIAL = Enum.Material.Slate
 local FLOOR_COLOR    = Color3.fromRGB(42, 32, 24)  -- dark muddy stone
 local BONE_COLOR     = Color3.fromRGB(208, 196, 170)
