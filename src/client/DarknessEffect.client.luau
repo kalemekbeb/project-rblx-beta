@@ -59,7 +59,7 @@ local soundRumble = makeAmbientSound("DarknessRumble", "rbxassetid://9125351901"
 -- because center drift per tick is too small to perceive.
 
 local BARRIER_HEIGHT      = 30      -- studs tall; clears dungeon walls
-local BARRIER_Y           = 15.5    -- FLOOR_LIFT(0.5) + BARRIER_HEIGHT/2
+local BARRIER_Y           = 18      -- bottom cap at Y=3, clears FLOOR_LIFT(0.5) to avoid z-fighting
 local BARRIER_COLOR       = Color3.fromRGB(0, 120, 255)
 local BARRIER_TRANSPARENCY = 0.5
 local BARRIER_UPRIGHT     = CFrame.Angles(0, 0, math.pi / 2)
