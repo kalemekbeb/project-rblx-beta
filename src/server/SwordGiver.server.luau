@@ -17,8 +17,12 @@ local function createSword(): Tool
 	tool.Name = "Sword"
 	tool.RequiresHandle = true
 	tool.CanBeDropped = false
-	-- Move the grip point forward so the handle sits naturally in the hand.
-	tool.GripPos = Vector3.new(0, 0, -0.5)
+	-- Blade pointing straight up, handle gripped near the bottom — longsword at rest.
+	-- GripForward = (0,1,0) makes the blade (-Z axis) point up (+Y).
+	tool.GripPos     = Vector3.new(0, -0.3, 0)
+	tool.GripForward = Vector3.new(0, 1, 0)
+	tool.GripRight   = Vector3.new(1, 0, 0)
+	tool.GripUp      = Vector3.new(0, 0, -1)
 
 	-- Grip (the part Roblox welds to the player's hand).
 	local handle = Instance.new("Part")
@@ -43,10 +47,10 @@ local function createSword(): Tool
 	guardWeld.C0 = CFrame.new(0, 0, -0.7)
 	guardWeld.Parent = handle
 
-	-- Blade extending forward from the grip.
+	-- Blade extending forward from the grip (12 studs; near end starts just past the guard at Z=-0.8).
 	local blade = Instance.new("Part")
 	blade.Name = "Blade"
-	blade.Size = Vector3.new(0.15, 0.15, 3)
+	blade.Size = Vector3.new(0.15, 0.15, 12)
 	blade.BrickColor = BrickColor.new("Medium stone grey")
 	blade.Material = Enum.Material.SmoothPlastic
 	blade.CanCollide = false
@@ -55,15 +59,15 @@ local function createSword(): Tool
 	local bladeWeld = Instance.new("Weld")
 	bladeWeld.Part0 = handle
 	bladeWeld.Part1 = blade
-	bladeWeld.C0 = CFrame.new(0, 0, -2.3)
+	bladeWeld.C0 = CFrame.new(0, 0, -6.8)   -- centre of 12-stud blade (near end at Z=-0.8, tip at Z=-12.8)
 	bladeWeld.Parent = handle
 
 	-- Three invisible hit-segment Parts welded along the blade length.
-	-- base → mid → tip from handle outward.
+	-- base → mid → tip from handle outward, evenly spaced across 12 studs (centres of thirds).
 	local segDefs = {
-		{ name = "BaseSegment", segType = "base", zOffset = -1.3 },
-		{ name = "MidSegment",  segType = "mid",  zOffset = -2.3 },
-		{ name = "TipSegment",  segType = "tip",  zOffset = -3.3 },
+		{ name = "BaseSegment", segType = "base", zOffset = -2.8  },
+		{ name = "MidSegment",  segType = "mid",  zOffset = -6.8  },
+		{ name = "TipSegment",  segType = "tip",  zOffset = -10.8 },
 	}
 
 	for _, def in ipairs(segDefs) do
