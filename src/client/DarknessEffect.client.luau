@@ -40,9 +40,10 @@ local activeWindSound: Sound? = nil
 local function attachWindSound(wallPart: BasePart)
 	local snd = Instance.new("Sound")
 	snd.Name = "DarknessWind"
-	snd.SoundId = "rbxassetid://9120386436"
+	snd.SoundId = "rbxassetid://8355232958"  -- Wind Ambient loop (Creator Store)
 	snd.Looped = true
 	snd.Volume = 1
+	snd.PlaybackSpeed = 0.7  -- slowed down so it feels heavy and eerie
 	snd.RollOffMinDistance = 8
 	snd.RollOffMaxDistance = WARNING_DISTANCE * 3
 	snd.RollOffMode = Enum.RollOffMode.InverseTapered
