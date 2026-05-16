@@ -2,15 +2,18 @@
 -- DarknessEffect.client.luau
 -- Handles all client-side darkness effects for the shrinking circle zone:
 --   • Single cylinder barrier visualising the circle boundary (seamless, no gaps)
+--   • Warm PointLight at the zone centre bathing the safe area in candlelight tones
+--   • Dark fog + dimmed global lighting to make the death zone feel oppressive
 --   • Warning banner when the player is within WARNING_DISTANCE of the circle edge
 --   • Ceiling light dimming as the circle boundary contracts through each room
 --   • Ambient sounds that swell as the player nears the circle edge
 
 local CollectionService = game:GetService("CollectionService")
-local Players = game:GetService("Players")
+local Lighting          = game:GetService("Lighting")
+local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
+local RunService        = game:GetService("RunService")
+local TweenService      = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 print("[DarknessEffect] script started")
@@ -21,14 +24,11 @@ local Config = require(Shared:WaitForChild("Config"))
 local WARNING_DISTANCE: number = Config.DARKNESS.WARNING_DISTANCE
 local CEILING_LIGHT_TAG = "CeilingLight"
 local CEILING_LIGHT_MAX = 0.08  -- must match DungeonGenerator's CEILING_LIGHT_BRIGHTNESS
--- Studs from the circle edge at which sounds begin to swell toward full volume.
 local AUDIO_FADE_START  = 40
 
 -- ── Ambient sounds ─────────────────────────────────────────────────────────
 -- Parented to workspace (not a Part) so they play flat; volume is ramped
 -- manually each frame based on how close the player is to the circle boundary.
--- The circle has no single edge-point to hang 3D audio on, so flat + manual
--- ramp is more expressive than a fixed rolloff origin.
 
 local function makeAmbientSound(name: string, id: string, speed: number): Sound
 	local snd = Instance.new("Sound")
@@ -48,18 +48,11 @@ local soundRumble = makeAmbientSound("DarknessRumble", "rbxassetid://9125351901"
 -- ── Cylinder barrier ───────────────────────────────────────────────────────
 -- A single Neon cylinder centered on the zone origin. Roblox cylinders have
 -- their axis along local X by default; rotating 90° on Z (BARRIER_UPRIGHT)
--- stands it upright so the circular cross-section is horizontal and the curved
--- wall faces inward. Diameter = zone radius × 2, so players inside the zone
--- see the curved inner surface as a seamless blue force-field wall — no
--- segments, no gaps.
---
--- TweenService smoothly interpolates the cylinder's diameter between server
--- ticks (KILL_CHECK_INTERVAL) so the barrier never visibly jumps as the zone
--- shrinks. CFrame (center position) is snapped directly on each server update
--- because center drift per tick is too small to perceive.
+-- stands it upright. Bottom cap is buried underground so no edge is visible
+-- at floor level. TweenService interpolates diameter between server ticks.
 
-local BARRIER_HEIGHT      = 60      -- extended so bottom cap sits underground (-27 studs)
-local BARRIER_Y           = 3       -- center Y; top stays at 33, bottom at -27 (below floor)
+local BARRIER_HEIGHT      = 60      -- extended; bottom cap sits at Y=-27 (underground)
+local BARRIER_Y           = 3       -- centre Y; top at 33, bottom at -27
 local BARRIER_COLOR       = Color3.fromRGB(0, 120, 255)
 local BARRIER_TRANSPARENCY = 0.5
 local BARRIER_UPRIGHT     = CFrame.Angles(0, 0, math.pi / 2)
@@ -77,10 +70,80 @@ barrier.Size         = Vector3.new(BARRIER_HEIGHT, 2, 2)
 barrier.CFrame       = CFrame.new(0, -10000, 0) * BARRIER_UPRIGHT
 barrier.Parent       = workspace
 
--- Tween duration matches the server tick interval so each update's animation
--- completes just as the next one arrives, giving uninterrupted smooth shrinking.
 local sizeTweenInfo = TweenInfo.new(Config.DARKNESS.KILL_CHECK_INTERVAL, Enum.EasingStyle.Linear)
 local activeSizeTween: Tween? = nil
+
+-- ── Zone warm light ────────────────────────────────────────────────────────
+-- Invisible anchor Part at the zone centre with a warm PointLight. Range is
+-- set to currentRadius each tick so the falloff edge coincides with the barrier
+-- wall — inside feels bathed in candlelight, outside is naturally dark.
+
+local ZONE_LIGHT_COLOR      = Color3.fromRGB(255, 200, 120)
+local ZONE_LIGHT_BRIGHTNESS = 5
+local ZONE_LIGHT_Y          = 5   -- a few studs above the floor
+
+local zoneLightAnchor = Instance.new("Part")
+zoneLightAnchor.Name         = "ZoneLightAnchor"
+zoneLightAnchor.Anchored     = true
+zoneLightAnchor.CanCollide   = false
+zoneLightAnchor.CastShadow   = false
+zoneLightAnchor.Transparency = 1
+zoneLightAnchor.Size         = Vector3.new(1, 1, 1)
+zoneLightAnchor.CFrame       = CFrame.new(0, -10000, 0)
+zoneLightAnchor.Parent       = workspace
+
+local zonePointLight = Instance.new("PointLight")
+zonePointLight.Color      = ZONE_LIGHT_COLOR
+zonePointLight.Brightness = ZONE_LIGHT_BRIGHTNESS
+zonePointLight.Range      = 10   -- overwritten on first DarknessUpdated event
+zonePointLight.Parent     = zoneLightAnchor
+
+-- ── Zone atmosphere ────────────────────────────────────────────────────────
+-- When the zone activates, global lighting shifts to make the death zone feel
+-- oppressive. DungeonGenerator uses Lighting.Fog* (not Atmosphere), so we
+-- match that system. Originals are saved on first activation and restored in
+-- clearAll(); the server's resetLighting() will also restore on run end.
+
+local DARK_AMBIENT    = Color3.fromRGB(15, 15, 15)
+local DARK_BRIGHTNESS = 0.2
+local DARK_FOG_COLOR  = Color3.fromRGB(10, 0, 20)
+local DARK_FOG_START  = 0
+local DARK_FOG_END    = 80   -- thick fog; the death zone dissolves into darkness
+
+type SavedLighting = {
+	ambient: Color3,
+	brightness: number,
+	fogColor: Color3,
+	fogStart: number,
+	fogEnd: number,
+}
+local savedLighting: SavedLighting? = nil
+
+local function applyDangerLighting()
+	if savedLighting then return end
+	savedLighting = {
+		ambient    = Lighting.Ambient,
+		brightness = Lighting.Brightness,
+		fogColor   = Lighting.FogColor,
+		fogStart   = Lighting.FogStart,
+		fogEnd     = Lighting.FogEnd,
+	}
+	Lighting.Ambient    = DARK_AMBIENT
+	Lighting.Brightness = DARK_BRIGHTNESS
+	Lighting.FogColor   = DARK_FOG_COLOR
+	Lighting.FogStart   = DARK_FOG_START
+	Lighting.FogEnd     = DARK_FOG_END
+end
+
+local function restoreLighting()
+	if not savedLighting then return end
+	Lighting.Ambient    = savedLighting.ambient
+	Lighting.Brightness = savedLighting.brightness
+	Lighting.FogColor   = savedLighting.fogColor
+	Lighting.FogStart   = savedLighting.fogStart
+	Lighting.FogEnd     = savedLighting.fogEnd
+	savedLighting = nil
+end
 
 -- ── Warning banner ─────────────────────────────────────────────────────────
 
@@ -126,7 +189,9 @@ local function clearAll()
 		activeSizeTween:Cancel()
 		activeSizeTween = nil
 	end
-	barrier.CFrame = CFrame.new(0, -10000, 0) * BARRIER_UPRIGHT
+	barrier.CFrame         = CFrame.new(0, -10000, 0) * BARRIER_UPRIGHT
+	zoneLightAnchor.CFrame = CFrame.new(0, -10000, 0)
+	restoreLighting()
 end
 
 -- ── Server event ───────────────────────────────────────────────────────────
@@ -148,8 +213,12 @@ task.spawn(function()
 		currentCenter = center
 		currentRadius = radius
 
-		-- Snap barrier to the updated center, then tween its diameter to match
-		-- the new radius. Cancelling any in-progress tween first avoids stacking.
+		-- Dark global lighting on first activation; warm light tracks zone centre.
+		applyDangerLighting()
+		zoneLightAnchor.CFrame = CFrame.new(center.X, ZONE_LIGHT_Y, center.Z)
+		zonePointLight.Range   = radius
+
+		-- Snap barrier to updated centre, tween diameter to new radius.
 		barrier.CFrame = CFrame.new(center.X, BARRIER_Y, center.Z) * BARRIER_UPRIGHT
 		local diameter = radius * 2
 		if activeSizeTween then
@@ -180,8 +249,7 @@ RunService.Heartbeat:Connect(function()
 		distToEdge = math.huge
 	end
 
-	-- Warning banner: visible when player is within WARNING_DISTANCE of the edge
-	-- (inside or already outside). Pulses while visible.
+	-- Warning banner: visible when player is within WARNING_DISTANCE of the edge.
 	if distToEdge < WARNING_DISTANCE then
 		banner.Visible = true
 		banner.BackgroundTransparency = 0.05 + math.abs(math.sin(os.clock() * 5)) * 0.25
@@ -194,9 +262,7 @@ RunService.Heartbeat:Connect(function()
 	soundWind.Volume   = 0.9  * audioT
 	soundRumble.Volume = 0.75 * audioT
 
-	-- Ceiling light dimming: each light fades from full → off as the circle boundary
-	-- contracts through it. edgeDist is how far inside the circle the light sits;
-	-- dimming starts at roomHalf studs from the edge, finishes when the edge passes it.
+	-- Ceiling light dimming: each light fades out as the circle contracts past it.
 	local roomHalf = Config.DUNGEON.TILE_SIZE / 2
 	for _, lightPart in ipairs(CollectionService:GetTagged(CEILING_LIGHT_TAG)) do
 		if not lightPart:IsA("BasePart") then continue end
