@@ -1,7 +1,7 @@
 --!strict
 -- DarknessEffect.client.luau
 -- Handles all client-side darkness effects for the shrinking circle zone:
---   • Ring of Neon segments visualising the circle boundary
+--   • Single cylinder barrier visualising the circle boundary (seamless, no gaps)
 --   • Warning banner when the player is within WARNING_DISTANCE of the circle edge
 --   • Ceiling light dimming as the circle boundary contracts through each room
 --   • Ambient sounds that swell as the player nears the circle edge
@@ -10,6 +10,7 @@ local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 print("[DarknessEffect] script started")
@@ -44,37 +45,42 @@ end
 local soundWind   = makeAmbientSound("DarknessWind",   "rbxassetid://8355232958", 0.7)
 local soundRumble = makeAmbientSound("DarknessRumble", "rbxassetid://9125351901", 0.85)
 
--- ── Ring boundary visual ───────────────────────────────────────────────────
--- 64 inward-facing Neon slabs arranged around the circle boundary. Each slab's
--- wide face points toward the circle centre so players inside the safe zone see
--- the front face clearly. Width scales with circumference each frame so the ring
--- is seamless at any radius. Parked underground when inactive.
+-- ── Cylinder barrier ───────────────────────────────────────────────────────
+-- A single Neon cylinder centered on the zone origin. Roblox cylinders have
+-- their axis along local X by default; rotating 90° on Z (BARRIER_UPRIGHT)
+-- stands it upright so the circular cross-section is horizontal and the curved
+-- wall faces inward. Diameter = zone radius × 2, so players inside the zone
+-- see the curved inner surface as a seamless blue force-field wall — no
+-- segments, no gaps.
+--
+-- TweenService smoothly interpolates the cylinder's diameter between server
+-- ticks (KILL_CHECK_INTERVAL) so the barrier never visibly jumps as the zone
+-- shrinks. CFrame (center position) is snapped directly on each server update
+-- because center drift per tick is too small to perceive.
 
-local RING_SEGMENTS     = 180   -- enough to appear smooth at any dungeon radius
-local RING_HEIGHT       = 30    -- taller than walls so the barrier reads as sky-high
-local RING_Y            = 15.5  -- FLOOR_LIFT(0.5) + RING_HEIGHT/2
-local RING_DEPTH        = 0.05  -- paper-thin; eliminates the "rectangle wall" look
-local RING_COLOR        = Color3.fromRGB(0, 160, 255)   -- battle-royale blue
-local RING_TRANSPARENCY = 0.45  -- semi-transparent force-field feel
+local BARRIER_HEIGHT      = 30      -- studs tall; clears dungeon walls
+local BARRIER_Y           = 15.5    -- FLOOR_LIFT(0.5) + BARRIER_HEIGHT/2
+local BARRIER_COLOR       = Color3.fromRGB(0, 120, 255)
+local BARRIER_TRANSPARENCY = 0.5
+local BARRIER_UPRIGHT     = CFrame.Angles(0, 0, math.pi / 2)
 
-local ringFolder = Instance.new("Folder")
-ringFolder.Name   = "DarknessRing"
-ringFolder.Parent = workspace
+local barrier = Instance.new("Part")
+barrier.Name         = "DarknessBarrier"
+barrier.Shape        = Enum.PartType.Cylinder
+barrier.Anchored     = true
+barrier.CanCollide   = false
+barrier.CastShadow   = false
+barrier.Color        = BARRIER_COLOR
+barrier.Material     = Enum.Material.ForceField
+barrier.Transparency = BARRIER_TRANSPARENCY
+barrier.Size         = Vector3.new(BARRIER_HEIGHT, 2, 2)
+barrier.CFrame       = CFrame.new(0, -10000, 0) * BARRIER_UPRIGHT
+barrier.Parent       = workspace
 
-local ringParts: { Part } = {}
-for _ = 1, RING_SEGMENTS do
-	local seg = Instance.new("Part")
-	seg.Anchored     = true
-	seg.CanCollide   = false
-	seg.CastShadow   = false
-	seg.Color        = RING_COLOR
-	seg.Material     = Enum.Material.Neon
-	seg.Transparency = RING_TRANSPARENCY
-	seg.Size         = Vector3.new(1, RING_HEIGHT, RING_DEPTH)
-	seg.CFrame       = CFrame.new(0, -10000, 0)
-	seg.Parent       = ringFolder
-	table.insert(ringParts, seg)
-end
+-- Tween duration matches the server tick interval so each update's animation
+-- completes just as the next one arrives, giving uninterrupted smooth shrinking.
+local sizeTweenInfo = TweenInfo.new(Config.DARKNESS.KILL_CHECK_INTERVAL, Enum.EasingStyle.Linear)
+local activeSizeTween: Tween? = nil
 
 -- ── Warning banner ─────────────────────────────────────────────────────────
 
@@ -116,9 +122,11 @@ local function clearAll()
 	banner.Visible = false
 	soundWind.Volume   = 0
 	soundRumble.Volume = 0
-	for _, seg in ipairs(ringParts) do
-		seg.CFrame = CFrame.new(0, -10000, 0)
+	if activeSizeTween then
+		activeSizeTween:Cancel()
+		activeSizeTween = nil
 	end
+	barrier.CFrame = CFrame.new(0, -10000, 0) * BARRIER_UPRIGHT
 end
 
 -- ── Server event ───────────────────────────────────────────────────────────
@@ -139,6 +147,18 @@ task.spawn(function()
 		end
 		currentCenter = center
 		currentRadius = radius
+
+		-- Snap barrier to the updated center, then tween its diameter to match
+		-- the new radius. Cancelling any in-progress tween first avoids stacking.
+		barrier.CFrame = CFrame.new(center.X, BARRIER_Y, center.Z) * BARRIER_UPRIGHT
+		local diameter = radius * 2
+		if activeSizeTween then
+			activeSizeTween:Cancel()
+		end
+		activeSizeTween = TweenService:Create(barrier, sizeTweenInfo, {
+			Size = Vector3.new(BARRIER_HEIGHT, diameter, diameter),
+		})
+		activeSizeTween:Play()
 	end)
 end)
 
@@ -187,20 +207,6 @@ RunService.Heartbeat:Connect(function()
 		if pl then
 			pl.Brightness = CEILING_LIGHT_MAX * (1 - progress)
 		end
-	end
-
-	-- Ring boundary: each slab is placed at angle θ and rotated so its face (Z axis)
-	-- points inward toward the centre — front face visible to players inside the zone.
-	local segAngle = (2 * math.pi) / RING_SEGMENTS
-	local segWidth = (2 * math.pi * radius) / RING_SEGMENTS + 0.1
-	for i, seg in ipairs(ringParts) do
-		local angle = (i - 1) * segAngle
-		local px = center.X + math.cos(angle) * radius
-		local pz = center.Z + math.sin(angle) * radius
-		seg.Size   = Vector3.new(segWidth, RING_HEIGHT, RING_DEPTH)
-		-- angle points outward; add π so the face normal points inward (toward centre)
-		seg.CFrame = CFrame.new(px, RING_Y, pz)
-			* CFrame.fromEulerAnglesYXZ(0, angle + math.pi, 0)
 	end
 end)
 

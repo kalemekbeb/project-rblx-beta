@@ -33,6 +33,7 @@ Config.DARKNESS = {
 	WARNING_DISTANCE = 40,
 	SHRINK_TOWARD_EXIT = true,  -- circle collapses toward exit tile each tick
 	INITIAL_RADIUS_BUFFER = 20, -- studs added beyond exit distance so exit starts inside zone
+	MIN_RADIUS = Config.DUNGEON.TILE_SIZE / 2, -- zone stops shrinking at the win room's inscribed radius
 }
 
 Config.GAME = {

@@ -58,7 +58,7 @@ local function tick(exitPosition: Vector3, rate: number, interval: number): numb
 	else
 		currentCenter = exitPosition
 	end
-	currentRadius = math.max(0, radius - rate * interval)
+	currentRadius = math.max(Config.DARKNESS.MIN_RADIUS, radius - rate * interval)
 
 	if DarknessUpdatedEvent then
 		DarknessUpdatedEvent:FireAllClients(currentCenter, currentRadius)
