@@ -84,7 +84,7 @@ local function tick(rate: number, interval: number): number
 			continue
 		end
 		if hrp.Position.X < (wallX :: number) then
-			humanoid.Health = 0
+			humanoid:TakeDamage(Config.DARKNESS.DOT_DAMAGE)
 		else
 			livingCount += 1
 		end
