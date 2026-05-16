@@ -31,7 +31,6 @@ local FLOOR_THICKNESS = 1
 local WALL_HEIGHT = 16
 local WALL_THICKNESS = 1
 local CORRIDOR_LENGTH = 10
-local TORCH_CORRIDOR_SPACING = 15
 
 local NOOK_WIDTH_MIN = 3
 local NOOK_WIDTH_MAX = 5
@@ -40,8 +39,11 @@ local NOOK_DEPTH_MAX = 5
 local NOOK_CHANCE    = 0.65
 
 local DUNGEON_BRICK_COLOR = BrickColor.new("Dark grey")
-local TORCH_BRICK_COLOR = BrickColor.new("Reddish brown")
-local TORCH_LIGHT_COLOR = Color3.fromRGB(255, 140, 30)
+
+local CEILING_LIGHT_TAG        = "CeilingLight"
+local CEILING_LIGHT_BRIGHTNESS = 1.5
+local CEILING_LIGHT_RANGE      = 48
+local CEILING_LIGHT_COLOR      = Color3.fromRGB(255, 200, 130)
 
 local DUNGEON_AMBIENT = Color3.fromRGB(15, 15, 15)
 local DUNGEON_BRIGHTNESS = 0.1
@@ -189,32 +191,6 @@ local function buildNook(
 	return nookCenterX - nookWidth / 2, nookCenterX + nookWidth / 2
 end
 
--- Place a flickering torch at `position`.
--- params: parent, position
-local function placeTorch(parent: Instance, position: Vector3)
-	local handle = Instance.new("Part")
-	handle.Shape = Enum.PartType.Cylinder
-	handle.Size = Vector3.new(1, 0.6, 0.6)
-	handle.CFrame = CFrame.new(position) * CFrame.Angles(0, 0, math.rad(90))
-	handle.Material = Enum.Material.SmoothPlastic
-	handle.BrickColor = TORCH_BRICK_COLOR
-	handle.Anchored = true
-	handle.CanCollide = false
-	handle.Parent = parent
-
-	local light = Instance.new("PointLight")
-	light.Range = 16
-	light.Brightness = 0.75
-	light.Color = TORCH_LIGHT_COLOR
-	light.Parent = handle
-
-	task.spawn(function()
-		while handle.Parent do
-			light.Brightness = 0.60 + math.random() * 0.30
-			task.wait(0.05 + math.random() * 0.05)
-		end
-	end)
-end
 
 -- Build one room of the 3×3 grid. N/S walls may have corridor openings OR nooks.
 -- E/W walls may have corridor openings (opening centered on the room's Z centre).
@@ -290,8 +266,27 @@ local function buildRoom(
 		buildWall(parent, Vector3.new(westWallX, wallY, centerZ), Vector3.new(WALL_THICKNESS, WALL_HEIGHT, tileSize))
 	end
 
-	placeTorch(parent, Vector3.new(centerX, 6, centerZ - half + 1))
 	buildCeiling(parent, centerX, centerZ, nsLen, nsLen)
+
+	-- Ceiling light — tagged so the client can dim it as the wall passes through.
+	local lightPart = Instance.new("Part")
+	lightPart.Name = "CeilingLight"
+	lightPart.Size = Vector3.new(2, 0.2, 2)
+	lightPart.CFrame = CFrame.new(centerX, WALL_HEIGHT - 0.15, centerZ)
+	lightPart.Anchored = true
+	lightPart.CanCollide = false
+	lightPart.CastShadow = false
+	lightPart.Material = Enum.Material.Neon
+	lightPart.Color = CEILING_LIGHT_COLOR
+	lightPart.Parent = parent
+
+	local pointLight = Instance.new("PointLight")
+	pointLight.Range = CEILING_LIGHT_RANGE
+	pointLight.Brightness = CEILING_LIGHT_BRIGHTNESS
+	pointLight.Color = CEILING_LIGHT_COLOR
+	pointLight.Parent = lightPart
+
+	CollectionService:AddTag(lightPart, CEILING_LIGHT_TAG)
 
 	return floor
 end
@@ -314,15 +309,6 @@ local function buildXCorridor(parent: Instance, startX: number, endX: number, ce
 
 	buildWall(parent, Vector3.new(centerX, wallY, centerZ + halfWidth + WALL_THICKNESS / 2), Vector3.new(length, WALL_HEIGHT, WALL_THICKNESS))
 	buildWall(parent, Vector3.new(centerX, wallY, centerZ - halfWidth - WALL_THICKNESS / 2), Vector3.new(length, WALL_HEIGHT, WALL_THICKNESS))
-
-	local count   = math.max(1, math.floor(length / TORCH_CORRIDOR_SPACING))
-	local spacing = length / (count + 1)
-	for i = 1, count do
-		local x = startX + i * spacing
-		local z = (i % 2 == 1) and (centerZ + halfWidth) or (centerZ - halfWidth)
-		placeTorch(parent, Vector3.new(x, 2, z))
-	end
-
 	buildCeiling(parent, centerX, centerZ, length, corridorWidth + WALL_THICKNESS * 2)
 end
 
@@ -344,15 +330,6 @@ local function buildZCorridor(parent: Instance, centerX: number, startZ: number,
 
 	buildWall(parent, Vector3.new(centerX + halfWidth + WALL_THICKNESS / 2, wallY, centerZ), Vector3.new(WALL_THICKNESS, WALL_HEIGHT, length))
 	buildWall(parent, Vector3.new(centerX - halfWidth - WALL_THICKNESS / 2, wallY, centerZ), Vector3.new(WALL_THICKNESS, WALL_HEIGHT, length))
-
-	local count   = math.max(1, math.floor(length / TORCH_CORRIDOR_SPACING))
-	local spacing = length / (count + 1)
-	for i = 1, count do
-		local z = startZ + i * spacing
-		local x = (i % 2 == 1) and (centerX + halfWidth) or (centerX - halfWidth)
-		placeTorch(parent, Vector3.new(x, 2, z))
-	end
-
 	buildCeiling(parent, centerX, centerZ, corridorWidth + WALL_THICKNESS * 2, length)
 end
 
