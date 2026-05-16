@@ -28,9 +28,11 @@ Config.DARKNESS = {
 	START_DELAY = 8,
 	SHRINK_RATE = 0.8,
 	KILL_CHECK_INTERVAL = 0.2,
-	DOT_DAMAGE = 10, -- damage per tick; at 0.2s interval = 50 dmg/sec → ~2s to die at 100hp
-	INITIAL_OFFSET = -15, -- wall starts at the spawn room's west wall
+	DOT_DAMAGE = 10,            -- damage per tick; 50 dmg/sec → ~2s TTK at 100hp
+	INITIAL_OFFSET = -15,       -- legacy wall value; kept for reference
 	WARNING_DISTANCE = 40,
+	SHRINK_TOWARD_EXIT = true,  -- circle collapses toward exit tile each tick
+	INITIAL_RADIUS_BUFFER = 20, -- studs added beyond exit distance so exit starts inside zone
 }
 
 Config.GAME = {

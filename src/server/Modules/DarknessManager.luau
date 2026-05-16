@@ -1,21 +1,16 @@
 --!strict
 -- DarknessManager.luau (ModuleScript)
--- Server-authoritative shrinking-kill-zone manager. The "darkness" is a vertical
--- plane that sweeps east along +X. Any living player whose HumanoidRootPart.X
--- is less than the plane's current X is killed instantly.
+-- Server-authoritative shrinking-circle kill zone. A circular safe zone in the
+-- XZ plane starts at a random point in the spawn-side 60% of the dungeon, then
+-- drifts toward the exit each tick while its radius contracts. Players outside
+-- the circle receive DoT damage per tick.
 --
 -- Public surface:
---   DarknessManager.start(spawnCFrame) — begin a run's darkness lifecycle
---   DarknessManager.stop()             — end it (broadcasts a sentinel to clients)
---
--- Phase 5 has no visual: the wall is purely a number broadcast over the
--- DarknessUpdated RemoteEvent (under ReplicatedStorage.Shared). Phase 6's HUD
--- owns the client-side rendering.
+--   DarknessManager.start(center, exitPosition) — begin a run's darkness lifecycle
+--   DarknessManager.stop()                      — end it (broadcasts sentinel to clients)
 --
 -- A `generation` counter guards against a stale task waking up after stop()
--- has been called and a fresh start() has begun a new run. The current
--- GameManager flow can't trigger this race (run-to-run gap exceeds START_DELAY)
--- but the guard is cheap insurance against future Config tuning.
+-- has been called and a fresh start() has begun a new run.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -23,21 +18,19 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
--- Sentinel value broadcast on stop(). Trailing nil arguments don't survive
--- RemoteEvent serialization reliably, so we use math.huge instead — a wall
--- "infinitely far away" reads naturally as "no darkness."
-local CLEAR_SENTINEL = math.huge
+-- Sentinel radius broadcast on stop(). Clients interpret math.huge as "zone
+-- cleared" — the same convention as the old wallX sentinel.
+local CLEAR_SENTINEL_RADIUS = math.huge
 
 local DarknessManager = {}
 
 local DarknessUpdatedEvent: RemoteEvent? = nil
 local active = false
 local generation = 0
-local wallX: number? = nil
-local wallPart: Part? = nil
+local currentCenter: Vector3? = nil
+local currentRadius: number? = nil
 
--- (Re)use a RemoteEvent under ReplicatedStorage.Shared. Same pattern as the
--- other systems' shared events.
+-- (Re)use a RemoteEvent under ReplicatedStorage.Shared.
 -- params: name
 -- returns: the existing or newly-created RemoteEvent
 local function getOrCreateSharedRemote(name: string): RemoteEvent
@@ -51,20 +44,24 @@ local function getOrCreateSharedRemote(name: string): RemoteEvent
 	return event
 end
 
--- One darkness tick: advance the wall by rate*interval, broadcast the new X,
--- and instakill any living player whose HRP is now behind it. Synchronous (no
--- yields), so stop() cannot preempt mid-tick.
--- params: rate, interval
--- returns: living-player count after this tick (used for the test print)
-local function tick(rate: number, interval: number): number
-	wallX = (wallX :: number) + rate * interval
+-- One darkness tick: drift the circle center toward the exit, shrink the radius,
+-- broadcast updated state, and deal DoT to any living player outside the circle.
+-- params: exitPosition, rate, interval
+-- returns: living-player count after this tick
+local function tick(exitPosition: Vector3, rate: number, interval: number): number
+	local center = currentCenter :: Vector3
+	local radius = currentRadius :: number
+
+	local delta = exitPosition - center
+	if delta.Magnitude > 0.01 then
+		currentCenter = center + delta.Unit * rate * interval
+	else
+		currentCenter = exitPosition
+	end
+	currentRadius = math.max(0, radius - rate * interval)
 
 	if DarknessUpdatedEvent then
-		DarknessUpdatedEvent:FireAllClients(wallX)
-	end
-
-	if wallPart then
-		wallPart.CFrame = CFrame.new(wallX :: number, 0, 0)
+		DarknessUpdatedEvent:FireAllClients(currentCenter, currentRadius)
 	end
 
 	local livingCount = 0
@@ -79,11 +76,12 @@ local function tick(rate: number, interval: number): number
 		end
 		local hrp = char:FindFirstChild("HumanoidRootPart")
 		if not hrp or not hrp:IsA("BasePart") then
-			-- Alive but root part missing — count them but can't kill them yet.
+			-- Alive but root part missing — count them but can't check position yet.
 			livingCount += 1
 			continue
 		end
-		if hrp.Position.X < (wallX :: number) then
+		local hrpPos = (hrp :: BasePart).Position
+		if (hrpPos - (currentCenter :: Vector3)).Magnitude > (currentRadius :: number) then
 			humanoid:TakeDamage(Config.DARKNESS.DOT_DAMAGE)
 		else
 			livingCount += 1
@@ -93,12 +91,13 @@ local function tick(rate: number, interval: number): number
 	return livingCount
 end
 
--- Begin the darkness lifecycle for a run. Idempotent: a second call while
--- active is a no-op. Spawns a single task that waits START_DELAY, then ticks
--- every KILL_CHECK_INTERVAL until stop() is called.
--- params: spawnCFrame — the dungeon entrance CFrame; the wall's initial X is
---   spawnCFrame.X + Config.DARKNESS.INITIAL_OFFSET
-function DarknessManager.start(spawnCFrame: CFrame)
+-- Begin the darkness lifecycle for a run. Idempotent: a second call while active
+-- is a no-op. The circle's initial origin is picked at t ∈ [0.0, 0.6] lerped
+-- from center toward exitPosition, keeping the origin in the spawn-side 60% of
+-- the dungeon. Initial radius guarantees the exit tile is inside the safe zone.
+-- params: center       — dungeon reference point; pass spawnCFrame.Position
+--         exitPosition — world position of the exit Part
+function DarknessManager.start(center: Vector3, exitPosition: Vector3)
 	if active then
 		return
 	end
@@ -108,49 +107,33 @@ function DarknessManager.start(spawnCFrame: CFrame)
 
 	DarknessUpdatedEvent = getOrCreateSharedRemote("DarknessUpdated")
 
-	local part = Instance.new("Part")
-	part.Name = "DarknessWall"
-	part.Anchored = true
-	part.CanCollide = false
-	part.CastShadow = false
-	part.Size = Vector3.new(20, 4000, 4000)
-	part.Color = Color3.fromRGB(3, 0, 6)
-	part.Material = Enum.Material.SmoothPlastic
-	part.Transparency = 0.45
-	part.CFrame = CFrame.new(0, -10000, 0)
-	part.Parent = workspace
-	wallPart = part
-
-	local spawnX = spawnCFrame.Position.X
-
 	task.spawn(function()
-		-- Head-start window before the wall begins moving.
 		task.wait(Config.DARKNESS.START_DELAY)
 		if myGen ~= generation then
 			return
 		end
 
-		wallX = spawnX + Config.DARKNESS.INITIAL_OFFSET
-		if wallPart then
-			wallPart.CFrame = CFrame.new(wallX :: number, 0, 0)
-		end
+		local t = math.random(0, 60) / 100
+		local origin = center:Lerp(exitPosition, t)
+		currentCenter = origin
+		currentRadius = (exitPosition - origin).Magnitude + Config.DARKNESS.INITIAL_RADIUS_BUFFER
 
 		local interval = Config.DARKNESS.KILL_CHECK_INTERVAL
 		local rate = Config.DARKNESS.SHRINK_RATE
 		local lastPrintTime = os.clock()
 
 		while myGen == generation do
-			local livingCount = tick(rate, interval)
+			local livingCount = tick(exitPosition, rate, interval)
 
-			-- Phase 5 test instrumentation: log once per second so we can
-			-- verify the wall is advancing without a visual. Phase 6 will own
-			-- the client visual via the DarknessUpdated event.
 			local now = os.clock()
 			if now - lastPrintTime >= 1 then
 				lastPrintTime = now
 				print(string.format(
-					"[DarknessManager] wallX=%.2f livingPlayers=%d",
-					wallX :: number,
+					"[DarknessManager] center=(%.1f,%.1f,%.1f) radius=%.1f livingPlayers=%d",
+					(currentCenter :: Vector3).X,
+					(currentCenter :: Vector3).Y,
+					(currentCenter :: Vector3).Z,
+					currentRadius :: number,
 					livingCount
 				))
 			end
@@ -161,7 +144,7 @@ function DarknessManager.start(spawnCFrame: CFrame)
 end
 
 -- End the darkness lifecycle. Stops the loop, resets state, and broadcasts the
--- CLEAR_SENTINEL so any Phase 6 client renderer knows to clear its visual.
+-- sentinel (radius = math.huge) so clients know to clear their visuals.
 -- Idempotent.
 function DarknessManager.stop()
 	if not active then
@@ -169,15 +152,11 @@ function DarknessManager.stop()
 	end
 	active = false
 	generation += 1
-	wallX = nil
-
-	if wallPart then
-		wallPart:Destroy()
-		wallPart = nil
-	end
+	currentCenter = nil
+	currentRadius = nil
 
 	if DarknessUpdatedEvent then
-		DarknessUpdatedEvent:FireAllClients(CLEAR_SENTINEL)
+		DarknessUpdatedEvent:FireAllClients(Vector3.zero, CLEAR_SENTINEL_RADIUS)
 	end
 end
 

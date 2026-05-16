@@ -157,13 +157,13 @@ local function setDungeonLighting()
 	end
 end
 
--- Call DarknessManager.start(spawnCFrame) if it exists. No-op otherwise.
--- DarknessManager needs the entrance CFrame so the wall can be positioned
--- behind the spawn (Config.DARKNESS.INITIAL_OFFSET studs west of spawn.X).
-local function startDarkness(spawnCFrame: CFrame)
+-- Call DarknessManager.start(center, exitPosition) if it exists. No-op otherwise.
+-- center is the spawn world position; exitPosition is the exit Part's world position.
+-- DarknessManager uses both to place the initial circle origin and pick a shrink target.
+local function startDarkness(center: Vector3, exitPosition: Vector3)
 	local mod = tryRequireSibling("DarknessManager")
 	if mod and type(mod.start) == "function" then
-		pcall(mod.start, spawnCFrame)
+		pcall(mod.start, center, exitPosition)
 	end
 end
 
@@ -393,7 +393,8 @@ local function doRun(): RunResult
 
 	hookDisconnects(runDoneSignal)
 
-	startDarkness(dungeon.wallStartCFrame or dungeon.spawnCFrame)
+	local exitPos = dungeon.exitPart and dungeon.exitPart.Position or dungeon.spawnCFrame.Position
+	startDarkness(dungeon.spawnCFrame.Position, exitPos)
 
 	runDoneSignal.Event:Wait()
 

@@ -1,9 +1,9 @@
 --!strict
 -- DarknessEffect.client.luau
--- Handles all client-side darkness visuals:
---   • Per-room ceiling light dimming as the wall sweeps through each room
---   • Warning banner when the wall is within WARNING_DISTANCE
---   • 3D wind sound attached to the wall Part
+-- Handles all client-side darkness effects for the shrinking circle zone:
+--   • Warning banner when the player is within WARNING_DISTANCE of the circle edge
+--   • Ceiling light dimming as the circle boundary contracts through each room
+--   • Ambient sounds that swell as the player nears the circle edge
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -17,52 +17,31 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
 local WARNING_DISTANCE: number = Config.DARKNESS.WARNING_DISTANCE
-local CEILING_LIGHT_TAG        = "CeilingLight"
-local CEILING_LIGHT_MAX        = 0.08   -- must match DungeonGenerator's CEILING_LIGHT_BRIGHTNESS
+local CEILING_LIGHT_TAG = "CeilingLight"
+local CEILING_LIGHT_MAX = 0.08  -- must match DungeonGenerator's CEILING_LIGHT_BRIGHTNESS
+-- Studs from the circle edge at which sounds begin to swell toward full volume.
+local AUDIO_FADE_START  = 40
 
--- ── Wall sounds (layered) ──────────────────────────────────────────────────
--- Two sounds parented to the wall Part so 3D rolloff handles proximity volume.
--- Layer 1: slow wind ambience (base tone, peaceful but eerie)
--- Layer 2: weird rumbling ambience (chaos layer, audible from further away)
+-- ── Ambient sounds ─────────────────────────────────────────────────────────
+-- Parented to workspace (not a Part) so they play flat; volume is ramped
+-- manually each frame based on how close the player is to the circle boundary.
+-- The circle has no single edge-point to hang 3D audio on, so flat + manual
+-- ramp is more expressive than a fixed rolloff origin.
 
-local activeWallSounds: {Sound} = {}
-
-local function attachWallSounds(wallPart: BasePart)
-	local function makeSound(name: string, id: string, volume: number, speed: number, minDist: number, maxDist: number): Sound
-		local snd = Instance.new("Sound")
-		snd.Name = name
-		snd.SoundId = id
-		snd.Looped = true
-		snd.Volume = volume
-		snd.PlaybackSpeed = speed
-		snd.RollOffMinDistance = minDist
-		snd.RollOffMaxDistance = maxDist
-		snd.RollOffMode = Enum.RollOffMode.InverseTapered
-		snd.Parent = wallPart
-		snd:Play()
-		return snd
-	end
-
-	table.insert(activeWallSounds, makeSound(
-		"DarknessWind",   "rbxassetid://8355232958",
-		0.9, 0.7, 8, WARNING_DISTANCE * 3
-	))
-	table.insert(activeWallSounds, makeSound(
-		"DarknessRumble", "rbxassetid://9125351901",  -- Afterworld Weird Rumbling Ambience
-		0.75, 0.85, 20, WARNING_DISTANCE * 5
-	))
+local function makeAmbientSound(name: string, id: string, speed: number): Sound
+	local snd = Instance.new("Sound")
+	snd.Name = name
+	snd.SoundId = id
+	snd.Looped = true
+	snd.Volume = 0
+	snd.PlaybackSpeed = speed
+	snd.Parent = workspace
+	snd:Play()
+	return snd
 end
 
-workspace.ChildAdded:Connect(function(child)
-	if child.Name == "DarknessWall" and child:IsA("BasePart") then
-		attachWallSounds(child :: BasePart)
-	end
-end)
-
-local existingWall = workspace:FindFirstChild("DarknessWall")
-if existingWall and existingWall:IsA("BasePart") then
-	attachWallSounds(existingWall :: BasePart)
-end
+local soundWind   = makeAmbientSound("DarknessWind",   "rbxassetid://8355232958", 0.7)
+local soundRumble = makeAmbientSound("DarknessRumble", "rbxassetid://9125351901", 0.85)
 
 -- ── Warning banner ─────────────────────────────────────────────────────────
 
@@ -85,7 +64,7 @@ banner.Parent = warningGui
 local bannerLabel = Instance.new("TextLabel")
 bannerLabel.Size = UDim2.fromScale(1, 1)
 bannerLabel.BackgroundTransparency = 1
-bannerLabel.Text = "⚠  THE DARKNESS IS CLOSING IN — CONTACT KILLS  ⚠"
+bannerLabel.Text = "⚠  THE DARKNESS IS CLOSING IN — CONTACT DEALS DAMAGE  ⚠"
 bannerLabel.TextColor3 = Color3.fromRGB(255, 30, 30)
 bannerLabel.Font = Enum.Font.GothamBold
 bannerLabel.TextScaled = true
@@ -95,16 +74,15 @@ bannerLabel.Parent = banner
 
 -- ── State ──────────────────────────────────────────────────────────────────
 
-local currentWallX: number? = nil
+local currentCenter: Vector3? = nil
+local currentRadius: number? = nil
 
 local function clearAll()
-	currentWallX = nil
+	currentCenter = nil
+	currentRadius = nil
 	banner.Visible = false
-	for _, snd in ipairs(activeWallSounds) do
-		snd:Stop()
-	end
-	table.clear(activeWallSounds)
-	-- Ceiling lights are destroyed with the Dungeon folder server-side.
+	soundWind.Volume   = 0
+	soundRumble.Volume = 0
 end
 
 -- ── Server event ───────────────────────────────────────────────────────────
@@ -118,50 +96,62 @@ task.spawn(function()
 	end
 	print("[DarknessEffect] connected to DarknessUpdated")
 
-	event.OnClientEvent:Connect(function(wallX: number)
-		if wallX == math.huge then
+	event.OnClientEvent:Connect(function(center: Vector3, radius: number)
+		if radius == math.huge then
 			clearAll()
 			return
 		end
-		currentWallX = wallX
+		currentCenter = center
+		currentRadius = radius
 	end)
 end)
 
 -- ── Heartbeat ──────────────────────────────────────────────────────────────
 
 RunService.Heartbeat:Connect(function()
-	local wallX = currentWallX
-	if not wallX then return end
+	local center = currentCenter
+	local radius = currentRadius
+	if not center or not radius then return end
 
-	-- Warning banner: pulses when player is within WARNING_DISTANCE of the wall.
 	local char = player.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	local dist = if hrp and hrp:IsA("BasePart")
-		then math.max(0, (hrp :: BasePart).Position.X - wallX)
-		else math.huge
 
-	if dist < WARNING_DISTANCE then
+	-- Signed distance to the circle edge: positive = inside, negative = outside.
+	local distToEdge: number
+	if hrp and hrp:IsA("BasePart") then
+		distToEdge = radius - ((hrp :: BasePart).Position - center).Magnitude
+	else
+		distToEdge = math.huge
+	end
+
+	-- Warning banner: visible when player is within WARNING_DISTANCE of the edge
+	-- (inside or already outside). Pulses while visible.
+	if distToEdge < WARNING_DISTANCE then
 		banner.Visible = true
 		banner.BackgroundTransparency = 0.05 + math.abs(math.sin(os.clock() * 5)) * 0.25
 	else
 		banner.Visible = false
 	end
 
-	-- Ceiling light dimming: each light fades from full to off as the wall
-	-- sweeps from the west edge of its room to the room's centre (50% through).
+	-- Ambient audio: silent when far inside, swells to full at the edge and beyond.
+	local audioT = math.clamp(1 - distToEdge / AUDIO_FADE_START, 0, 1)
+	soundWind.Volume   = 0.9  * audioT
+	soundRumble.Volume = 0.75 * audioT
+
+	-- Ceiling light dimming: each light fades from full → off as the circle boundary
+	-- contracts through it. edgeDist is how far inside the circle the light sits;
+	-- dimming starts at roomHalf studs from the edge, finishes when the edge passes it.
 	local roomHalf = Config.DUNGEON.TILE_SIZE / 2
 	for _, lightPart in ipairs(CollectionService:GetTagged(CEILING_LIGHT_TAG)) do
 		if not lightPart:IsA("BasePart") then continue end
-		local roomX = (lightPart :: BasePart).Position.X
-		-- progress: 0 when wall enters room, 1 when wall reaches room centre
-		local progress = math.clamp((wallX - (roomX - roomHalf)) / roomHalf, 0, 1)
+		local lightPos = (lightPart :: BasePart).Position
+		local edgeDist = radius - (lightPos - center).Magnitude
+		local progress = math.clamp(1 - edgeDist / roomHalf, 0, 1)
 		local pl = lightPart:FindFirstChildOfClass("PointLight")
 		if pl then
 			pl.Brightness = CEILING_LIGHT_MAX * (1 - progress)
 		end
 	end
-
-	-- Wind sound is handled by 3D rolloff on the wall Part — no manual control needed.
 end)
 
 print("[DarknessEffect] setup complete")
