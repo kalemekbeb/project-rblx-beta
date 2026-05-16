@@ -30,17 +30,37 @@ colorCorrection.Name = "DarknessCC"
 colorCorrection.Enabled = false
 colorCorrection.Parent = Lighting
 
--- ── Sound ─────────────────────────────────────────────────────────────────
--- Uses a free Roblox library sound. If nothing plays, open the Toolbox in
--- Studio → Audio → search "horror ambient" and replace the SoundId below.
+-- ── Wall wind sound ────────────────────────────────────────────────────────
+-- Sound is parented to the DarknessWall Part so Roblox's 3D rolloff makes it
+-- louder the closer the player is to the wall. No manual volume ramping needed.
+-- SoundId: spooky wind loop — swap if the asset is unavailable in your region.
 
-local eerieSound = Instance.new("Sound")
-eerieSound.Name = "DarknessAmbient"
-eerieSound.SoundId = "rbxassetid://1843644781"
-eerieSound.Looped = true
-eerieSound.Volume = 0
-eerieSound.RollOffMaxDistance = 10000
-eerieSound.Parent = workspace
+local activeWindSound: Sound? = nil
+
+local function attachWindSound(wallPart: BasePart)
+	local snd = Instance.new("Sound")
+	snd.Name = "DarknessWind"
+	snd.SoundId = "rbxassetid://9120386436"
+	snd.Looped = true
+	snd.Volume = 1
+	snd.RollOffMinDistance = 8
+	snd.RollOffMaxDistance = WARNING_DISTANCE * 3
+	snd.RollOffMode = Enum.RollOffMode.InverseTapered
+	snd.Parent = wallPart
+	snd:Play()
+	activeWindSound = snd
+end
+
+workspace.ChildAdded:Connect(function(child)
+	if child.Name == "DarknessWall" and child:IsA("BasePart") then
+		attachWindSound(child :: BasePart)
+	end
+end)
+
+local existingWall = workspace:FindFirstChild("DarknessWall")
+if existingWall and existingWall:IsA("BasePart") then
+	attachWindSound(existingWall :: BasePart)
+end
 
 -- ── Warning banner ─────────────────────────────────────────────────────────
 
@@ -52,10 +72,10 @@ warningGui.DisplayOrder = 100
 warningGui.Parent = player.PlayerGui
 
 local banner = Instance.new("Frame")
-banner.Size = UDim2.new(1, 0, 0, 60)
+banner.Size = UDim2.new(1, 0, 0, 90)
 banner.Position = UDim2.new(0, 0, 0, 0)
-banner.BackgroundColor3 = Color3.fromRGB(140, 0, 0)
-banner.BackgroundTransparency = 0
+banner.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+banner.BackgroundTransparency = 0.45
 banner.BorderSizePixel = 0
 banner.Visible = false
 banner.Parent = warningGui
@@ -63,10 +83,12 @@ banner.Parent = warningGui
 local bannerLabel = Instance.new("TextLabel")
 bannerLabel.Size = UDim2.fromScale(1, 1)
 bannerLabel.BackgroundTransparency = 1
-bannerLabel.Text = "!! DARKNESS IS CLOSING IN !!"
-bannerLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+bannerLabel.Text = "⚠  THE DARKNESS IS CLOSING IN — CONTACT KILLS  ⚠"
+bannerLabel.TextColor3 = Color3.fromRGB(255, 30, 30)
 bannerLabel.Font = Enum.Font.GothamBold
 bannerLabel.TextScaled = true
+bannerLabel.TextStrokeTransparency = 0.2
+bannerLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
 bannerLabel.Parent = banner
 
 -- ── State ──────────────────────────────────────────────────────────────────
@@ -82,8 +104,10 @@ local function clearAll()
 	Lighting.FogEnd = origFogEnd
 	Lighting.FogStart = origFogStart
 	Lighting.FogColor = origFogColor
-	eerieSound:Stop()
-	eerieSound.Volume = 0
+	if activeWindSound then
+		activeWindSound:Stop()
+		activeWindSound = nil
+	end
 end
 
 -- ── Connect to server event in background ──────────────────────────────────
@@ -151,18 +175,7 @@ RunService.Heartbeat:Connect(function()
 		banner.Visible = false
 	end
 
-	-- Sound: fades in as ratio increases.
-	local targetVol = ratio * 0.9
-	if targetVol > 0.02 then
-		if not eerieSound.IsPlaying then
-			eerieSound:Play()
-		end
-		eerieSound.Volume = targetVol
-	else
-		if eerieSound.IsPlaying then
-			eerieSound:Stop()
-		end
-	end
+	-- Wind sound is handled by 3D rolloff on the wall Part — no manual control needed.
 end)
 
 print("[DarknessEffect] setup complete")
