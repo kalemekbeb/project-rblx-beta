@@ -1,6 +1,7 @@
 --!strict
 -- DarknessEffect.client.luau
 -- Handles all client-side darkness effects for the shrinking circle zone:
+--   • Ring of Neon segments visualising the circle boundary
 --   • Warning banner when the player is within WARNING_DISTANCE of the circle edge
 --   • Ceiling light dimming as the circle boundary contracts through each room
 --   • Ambient sounds that swell as the player nears the circle edge
@@ -43,6 +44,36 @@ end
 local soundWind   = makeAmbientSound("DarknessWind",   "rbxassetid://8355232958", 0.7)
 local soundRumble = makeAmbientSound("DarknessRumble", "rbxassetid://9125351901", 0.85)
 
+-- ── Ring boundary visual ───────────────────────────────────────────────────
+-- 24 tall Neon segments arranged as a polygon ring. Repositioned every frame
+-- to match the live circle center and radius. Parked underground when inactive.
+
+local RING_SEGMENTS    = 24
+local RING_SEGMENT_Y   = 8.5  -- vertical centre: FLOOR_LIFT(0.5) + WALL_HEIGHT(16)/2
+local SEGMENT_HEIGHT   = 16
+local SEGMENT_DEPTH    = 1.5  -- thickness; width is computed per-frame from circumference
+local RING_COLOR       = Color3.fromRGB(55, 0, 75)
+local RING_TRANSPARENCY = 0.35
+
+local ringFolder = Instance.new("Folder")
+ringFolder.Name = "DarknessRing"
+ringFolder.Parent = workspace
+
+local ringParts: { Part } = {}
+for _ = 1, RING_SEGMENTS do
+	local seg = Instance.new("Part")
+	seg.Anchored = true
+	seg.CanCollide = false
+	seg.CastShadow = false
+	seg.Size = Vector3.new(SEGMENT_WIDTH, SEGMENT_HEIGHT, SEGMENT_DEPTH)
+	seg.Color = RING_COLOR
+	seg.Material = Enum.Material.Neon
+	seg.Transparency = RING_TRANSPARENCY
+	seg.CFrame = CFrame.new(0, -10000, 0)
+	seg.Parent = ringFolder
+	table.insert(ringParts, seg)
+end
+
 -- ── Warning banner ─────────────────────────────────────────────────────────
 
 local warningGui = Instance.new("ScreenGui")
@@ -83,6 +114,9 @@ local function clearAll()
 	banner.Visible = false
 	soundWind.Volume   = 0
 	soundRumble.Volume = 0
+	for _, seg in ipairs(ringParts) do
+		seg.CFrame = CFrame.new(0, -10000, 0)
+	end
 end
 
 -- ── Server event ───────────────────────────────────────────────────────────
@@ -151,6 +185,19 @@ RunService.Heartbeat:Connect(function()
 		if pl then
 			pl.Brightness = CEILING_LIGHT_MAX * (1 - progress)
 		end
+	end
+
+	-- Ring boundary: reposition each segment around the circle edge.
+	-- Width is derived from the live circumference so segments always tile flush.
+	local segAngle = (2 * math.pi) / RING_SEGMENTS
+	local segWidth = (2 * math.pi * radius) / RING_SEGMENTS + 0.2  -- +0.2 closes seams
+	for i, seg in ipairs(ringParts) do
+		local angle = (i - 1) * segAngle
+		local px = center.X + math.cos(angle) * radius
+		local pz = center.Z + math.sin(angle) * radius
+		seg.Size = Vector3.new(segWidth, SEGMENT_HEIGHT, SEGMENT_DEPTH)
+		seg.CFrame = CFrame.new(px, RING_SEGMENT_Y, pz)
+			* CFrame.fromEulerAnglesYXZ(0, angle + math.pi / 2, 0)
 	end
 end)
 
