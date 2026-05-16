@@ -40,8 +40,15 @@ local NOOK_CHANCE    = 0.65
 
 local DUNGEON_BRICK_COLOR = BrickColor.new("Dark grey")
 
+-- Floor aesthetics — rocky grave texture with debris
+local FLOOR_LIFT     = 0.12  -- raises floor above default Baseplate to prevent z-fighting
+local FLOOR_MATERIAL = Enum.Material.Slate
+local FLOOR_COLOR    = Color3.fromRGB(42, 32, 24)  -- dark muddy stone
+local BONE_COLOR     = Color3.fromRGB(208, 196, 170)
+local DIRT_COLOR     = Color3.fromRGB(36, 23, 12)
+
 local CEILING_LIGHT_TAG        = "CeilingLight"
-local CEILING_LIGHT_BRIGHTNESS = 0.375  -- 75% dimmer than original 1.5
+local CEILING_LIGHT_BRIGHTNESS = 0.08  -- very dim; dungeon should feel almost dark
 local CEILING_LIGHT_RANGE      = 48
 local CEILING_LIGHT_COLOR      = Color3.fromRGB(255, 200, 130)
 
@@ -70,7 +77,16 @@ local function setStoneSurface(part: BasePart)
 	part.BrickColor = DUNGEON_BRICK_COLOR
 end
 
--- Build a floor slab centred at (centerX, -FLOOR_THICKNESS/2, centerZ).
+-- Slate-based surface for all floor slabs.
+-- params: part
+local function setFloorSurface(part: BasePart)
+	part.Anchored = true
+	part.CanCollide = true
+	part.Material = FLOOR_MATERIAL
+	part.Color = FLOOR_COLOR
+end
+
+-- Build a floor slab. Top surface sits at Y = FLOOR_LIFT (raised above Baseplate).
 -- params: parent, centerX, centerZ, sizeX, sizeZ
 -- returns: the new floor BasePart
 local function buildFloor(
@@ -82,10 +98,45 @@ local function buildFloor(
 ): BasePart
 	local part = Instance.new("Part")
 	part.Size = Vector3.new(sizeX, FLOOR_THICKNESS, sizeZ)
-	part.CFrame = CFrame.new(centerX, -FLOOR_THICKNESS / 2, centerZ)
-	setStoneSurface(part)
+	part.CFrame = CFrame.new(centerX, FLOOR_LIFT - FLOOR_THICKNESS / 2, centerZ)
+	setFloorSurface(part)
 	part.Parent = parent
 	return part
+end
+
+-- Scatter bone fragments and dirt patches across a room floor.
+-- params: parent, centerX, centerZ
+local function addFloorDebris(parent: Instance, centerX: number, centerZ: number)
+	local half = Config.DUNGEON.TILE_SIZE / 2 - 2
+	local yBase = FLOOR_LIFT
+
+	for _ = 1, math.random(4, 7) do
+		local bx = centerX + (math.random() * 2 - 1) * half
+		local bz = centerZ + (math.random() * 2 - 1) * half
+		local bone = Instance.new("Part")
+		bone.Size = Vector3.new(0.25, 0.12, math.random() * 1.2 + 0.3)
+		bone.CFrame = CFrame.new(bx, yBase + 0.06, bz) * CFrame.Angles(0, math.random() * math.pi * 2, 0)
+		bone.Material = Enum.Material.SmoothPlastic
+		bone.Color = BONE_COLOR
+		bone.Anchored = true
+		bone.CanCollide = false
+		bone.CastShadow = false
+		bone.Parent = parent
+	end
+
+	for _ = 1, math.random(3, 5) do
+		local dx = centerX + (math.random() * 2 - 1) * half
+		local dz = centerZ + (math.random() * 2 - 1) * half
+		local patch = Instance.new("Part")
+		patch.Size = Vector3.new(math.random() * 2.5 + 0.8, 0.07, math.random() * 2.5 + 0.8)
+		patch.CFrame = CFrame.new(dx, yBase + 0.035, dz) * CFrame.Angles(0, math.random() * math.pi, 0)
+		patch.Material = Enum.Material.Ground
+		patch.Color = DIRT_COLOR
+		patch.Anchored = true
+		patch.CanCollide = false
+		patch.CastShadow = false
+		patch.Parent = parent
+	end
 end
 
 -- Build a ceiling whose bottom aligns with the top of the walls.
@@ -162,8 +213,8 @@ local function buildNook(
 
 	local nookFloor = Instance.new("Part")
 	nookFloor.Size   = Vector3.new(nookWidth, FLOOR_THICKNESS, sideLen)
-	nookFloor.CFrame = CFrame.new(nookCenterX, -FLOOR_THICKNESS / 2, nookMidZ)
-	setStoneSurface(nookFloor)
+	nookFloor.CFrame = CFrame.new(nookCenterX, FLOOR_LIFT - FLOOR_THICKNESS / 2, nookMidZ)
+	setFloorSurface(nookFloor)
 	nookFloor.Parent = parent
 
 	local backWallCenterZ = nookEndZ + nookDir * WALL_THICKNESS / 2
@@ -216,6 +267,7 @@ local function buildRoom(
 	local wallRight = centerX + nsLen / 2
 
 	local floor = buildFloor(parent, centerX, centerZ, tileSize, tileSize)
+	addFloorDebris(parent, centerX, centerZ)
 
 	local northWallZ = centerZ + half + WALL_THICKNESS / 2
 	local southWallZ = centerZ - half - WALL_THICKNESS / 2
@@ -302,8 +354,8 @@ local function buildXCorridor(parent: Instance, startX: number, endX: number, ce
 
 	local floor = Instance.new("Part")
 	floor.Size  = Vector3.new(length, FLOOR_THICKNESS, corridorWidth)
-	floor.CFrame = CFrame.new(centerX, -FLOOR_THICKNESS / 2, centerZ)
-	setStoneSurface(floor)
+	floor.CFrame = CFrame.new(centerX, FLOOR_LIFT - FLOOR_THICKNESS / 2, centerZ)
+	setFloorSurface(floor)
 	floor.Parent = parent
 
 	buildWall(parent, Vector3.new(centerX, wallY, centerZ + halfWidth + WALL_THICKNESS / 2), Vector3.new(length, WALL_HEIGHT, WALL_THICKNESS))
@@ -323,8 +375,8 @@ local function buildZCorridor(parent: Instance, centerX: number, startZ: number,
 
 	local floor = Instance.new("Part")
 	floor.Size  = Vector3.new(corridorWidth, FLOOR_THICKNESS, length)
-	floor.CFrame = CFrame.new(centerX, -FLOOR_THICKNESS / 2, centerZ)
-	setStoneSurface(floor)
+	floor.CFrame = CFrame.new(centerX, FLOOR_LIFT - FLOOR_THICKNESS / 2, centerZ)
+	setFloorSurface(floor)
 	floor.Parent = parent
 
 	buildWall(parent, Vector3.new(centerX + halfWidth + WALL_THICKNESS / 2, wallY, centerZ), Vector3.new(WALL_THICKNESS, WALL_HEIGHT, length))
@@ -369,6 +421,10 @@ end
 -- returns: DungeonGenResult
 function DungeonGenerator.generate(): DungeonGenResult
 	DungeonGenerator.destroy()
+
+	-- Remove the default Roblox Baseplate so it can't z-fight with dungeon floors.
+	local baseplate = Workspace:FindFirstChild("Baseplate")
+	if baseplate then baseplate:Destroy() end
 
 	local tileSize = Config.DUNGEON.TILE_SIZE
 	local stride   = tileSize + CORRIDOR_LENGTH

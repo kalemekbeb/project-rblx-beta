@@ -18,7 +18,7 @@ local Config = require(Shared:WaitForChild("Config"))
 
 local WARNING_DISTANCE: number = Config.DARKNESS.WARNING_DISTANCE
 local CEILING_LIGHT_TAG        = "CeilingLight"
-local CEILING_LIGHT_MAX        = 0.375  -- must match DungeonGenerator's CEILING_LIGHT_BRIGHTNESS
+local CEILING_LIGHT_MAX        = 0.08   -- must match DungeonGenerator's CEILING_LIGHT_BRIGHTNESS
 
 -- ── Wall sounds (layered) ──────────────────────────────────────────────────
 -- Two sounds parented to the wall Part so 3D rolloff handles proximity volume.
