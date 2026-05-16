@@ -26,15 +26,11 @@ type DungeonGenResult = Types.DungeonGenResult
 local DUNGEON_FOLDER_NAME = "Dungeon"
 local SPAWN_TILE_TAG = "SpawnTile"
 
-local WIN_HATCH_TAG       = "WinHatch"
-local WIN_LADDER_TAG      = "WinLadder"
-local WIN_GRATE_TAG       = "WinGrate"
-local WIN_SEWER_SPAWN_TAG = "WinSewerSpawn"
+local WIN_HATCH_TAG = "WinHatch"
+local WIN_GRATE_TAG = "WinGrate"
 
-local HATCH_SIZE   = 4    -- hatch square side length (studs)
-local SEWER_Y      = -22  -- world Y of the sewer floor top surface
-local SEWER_SIZE   = 12   -- sewer room XZ footprint (studs)
-local SEWER_HEIGHT = 8    -- sewer room wall height (studs)
+local HATCH_SIZE = 4    -- hatch square side length (studs)
+local SEWER_Y    = -22  -- world Y of the sewer floor top surface
 
 local FLOOR_THICKNESS = 1
 local WALL_HEIGHT = 16
@@ -535,32 +531,15 @@ function DungeonGenerator.generate(): DungeonGenResult
 	hatchPrompt.Parent                = hatch
 	CollectionService:AddTag(hatch, WIN_HATCH_TAG)
 
-	-- Ladder descent anchor — invisible part at the hatch position.
-	-- Starts disabled; GameManager enables it once the hatch is opened.
-	local ladderAnchor = Instance.new("Part")
-	ladderAnchor.Name         = "WinLadderAnchor"
-	ladderAnchor.Size         = Vector3.new(1, 1, 1)
-	ladderAnchor.CFrame       = CFrame.new(exitCX, FLOOR_LIFT + 0.5, exitCZ)
-	ladderAnchor.Anchored     = true
-	ladderAnchor.CanCollide   = false
-	ladderAnchor.Transparency = 1
-	ladderAnchor.Parent       = folder
-	local ladderPrompt = Instance.new("ProximityPrompt")
-	ladderPrompt.ObjectText            = "Ladder"
-	ladderPrompt.ActionText            = "Climb Down"
-	ladderPrompt.KeyboardKeyCode       = Enum.KeyCode.E
-	ladderPrompt.MaxActivationDistance = 5
-	ladderPrompt.HoldDuration          = 0
-	ladderPrompt.Enabled               = false
-	ladderPrompt.Parent                = ladderAnchor
-	CollectionService:AddTag(ladderAnchor, WIN_LADDER_TAG)
-
-	-- Sewer room — sealed box below the centre room.
-	local sewerWallY = SEWER_Y + SEWER_HEIGHT / 2
-	local sewerEdge  = SEWER_SIZE / 2 + WALL_THICKNESS / 2
+	-- Connecting shaft — 4×4 inner corridor from sewer floor up to dungeon floor underside.
+	-- The dungeon floor (with its 4×4 hatch hole) acts as the ceiling; no separate ceiling needed.
+	local shaftTop    = FLOOR_LIFT - FLOOR_THICKNESS  -- underside of dungeon floor (Y = -0.5)
+	local shaftHeight = shaftTop - SEWER_Y            -- total shaft height (21.5 studs)
+	local shaftMidY   = (SEWER_Y + shaftTop) / 2      -- vertical centre of shaft (Y = -11.25)
+	local shaftHalf   = HATCH_SIZE / 2 + WALL_THICKNESS / 2  -- half outer shaft width (2.5 studs)
 
 	local sewerFloor = Instance.new("Part")
-	sewerFloor.Size       = Vector3.new(SEWER_SIZE, FLOOR_THICKNESS, SEWER_SIZE)
+	sewerFloor.Size       = Vector3.new(HATCH_SIZE + WALL_THICKNESS * 2, FLOOR_THICKNESS, HATCH_SIZE + WALL_THICKNESS * 2)
 	sewerFloor.CFrame     = CFrame.new(exitCX, SEWER_Y - FLOOR_THICKNESS / 2, exitCZ)
 	sewerFloor.Anchored   = true
 	sewerFloor.CanCollide = true
@@ -568,18 +547,17 @@ function DungeonGenerator.generate(): DungeonGenResult
 	sewerFloor.Color      = Color3.fromRGB(50, 55, 50)
 	sewerFloor.Parent     = folder
 
-	-- No sewer ceiling — the dungeon floor (with its 4×4 hatch hole) acts as the
-	-- ceiling. Adding one here would block the drop from the hatch opening.
+	-- Four shaft walls stretching from sewer floor to dungeon floor underside.
+	-- N/S walls span the full outer width (including corner thickness); E/W walls fill the gap between them.
+	buildWall(folder, Vector3.new(exitCX,             shaftMidY, exitCZ + shaftHalf), Vector3.new(HATCH_SIZE + WALL_THICKNESS * 2, shaftHeight, WALL_THICKNESS))
+	buildWall(folder, Vector3.new(exitCX,             shaftMidY, exitCZ - shaftHalf), Vector3.new(HATCH_SIZE + WALL_THICKNESS * 2, shaftHeight, WALL_THICKNESS))
+	buildWall(folder, Vector3.new(exitCX + shaftHalf, shaftMidY, exitCZ),             Vector3.new(WALL_THICKNESS, shaftHeight, HATCH_SIZE))
+	buildWall(folder, Vector3.new(exitCX - shaftHalf, shaftMidY, exitCZ),             Vector3.new(WALL_THICKNESS, shaftHeight, HATCH_SIZE))
 
-	buildWall(folder, Vector3.new(exitCX,            sewerWallY, exitCZ + sewerEdge), Vector3.new(SEWER_SIZE + WALL_THICKNESS * 2, SEWER_HEIGHT, WALL_THICKNESS))
-	buildWall(folder, Vector3.new(exitCX,            sewerWallY, exitCZ - sewerEdge), Vector3.new(SEWER_SIZE + WALL_THICKNESS * 2, SEWER_HEIGHT, WALL_THICKNESS))
-	buildWall(folder, Vector3.new(exitCX + sewerEdge, sewerWallY, exitCZ),            Vector3.new(WALL_THICKNESS, SEWER_HEIGHT, SEWER_SIZE))
-	buildWall(folder, Vector3.new(exitCX - sewerEdge, sewerWallY, exitCZ),            Vector3.new(WALL_THICKNESS, SEWER_HEIGHT, SEWER_SIZE))
-
-	-- Eerie green overhead light so the sewer is visible and atmospheric.
+	-- Eerie green light at the shaft bottom so the grate interaction is visible.
 	local sewerLightPart = Instance.new("Part")
 	sewerLightPart.Size         = Vector3.new(0.5, 0.2, 0.5)
-	sewerLightPart.CFrame       = CFrame.new(exitCX, SEWER_Y + SEWER_HEIGHT - 0.3, exitCZ)
+	sewerLightPart.CFrame       = CFrame.new(exitCX, SEWER_Y + 3, exitCZ)
 	sewerLightPart.Anchored     = true
 	sewerLightPart.CanCollide   = false
 	sewerLightPart.Transparency = 0.4
@@ -587,10 +565,20 @@ function DungeonGenerator.generate(): DungeonGenResult
 	sewerLightPart.Color        = Color3.fromRGB(80, 200, 80)
 	sewerLightPart.Parent       = folder
 	local sewerLight = Instance.new("PointLight")
-	sewerLight.Range      = SEWER_SIZE * 1.5
+	sewerLight.Range      = shaftHeight
 	sewerLight.Brightness = 2
 	sewerLight.Color      = Color3.fromRGB(80, 200, 80)
 	sewerLight.Parent     = sewerLightPart
+
+	-- TrussPart ladder — runs along the south inner wall; player climbs it natively by walking into it.
+	local ladder = Instance.new("TrussPart")
+	ladder.Name      = "ShaftLadder"
+	ladder.Size      = Vector3.new(HATCH_SIZE, shaftHeight, WALL_THICKNESS)
+	ladder.CFrame    = CFrame.new(exitCX, shaftMidY, exitCZ + shaftHalf - WALL_THICKNESS)
+	ladder.Anchored  = true
+	ladder.Color     = Color3.fromRGB(80, 80, 80)
+	ladder.Material  = Enum.Material.Metal
+	ladder.Parent    = folder
 
 	-- Sewer grate — hold E for 2.5 s to trigger the win.
 	local grate = Instance.new("Part")
@@ -611,17 +599,6 @@ function DungeonGenerator.generate(): DungeonGenResult
 	gratePrompt.HoldDuration          = 2.5
 	gratePrompt.Parent                = grate
 	CollectionService:AddTag(grate, WIN_GRATE_TAG)
-
-	-- Invisible spawn point where the ladder teleport deposits the player.
-	local sewerSpawn = Instance.new("Part")
-	sewerSpawn.Name         = "WinSewerSpawn"
-	sewerSpawn.Size         = Vector3.new(1, 1, 1)
-	sewerSpawn.CFrame       = CFrame.new(exitCX, SEWER_Y + 5, exitCZ)
-	sewerSpawn.Anchored     = true
-	sewerSpawn.CanCollide   = false
-	sewerSpawn.Transparency = 1
-	sewerSpawn.Parent       = folder
-	CollectionService:AddTag(sewerSpawn, WIN_SEWER_SPAWN_TAG)
 
 	return {
 		spawnCFrame    = CFrame.new(spawnPos.X, spawnPos.Y + 5, spawnPos.Z),

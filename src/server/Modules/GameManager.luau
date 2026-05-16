@@ -25,10 +25,8 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
-local WIN_HATCH_TAG       = "WinHatch"
-local WIN_LADDER_TAG      = "WinLadder"
-local WIN_GRATE_TAG       = "WinGrate"
-local WIN_SEWER_SPAWN_TAG = "WinSewerSpawn"
+local WIN_HATCH_TAG = "WinHatch"
+local WIN_GRATE_TAG = "WinGrate"
 local SPECTATOR_CFRAME = CFrame.new(0, -500, 0)
 -- TODO Phase 4: lobby CFrame should come from DungeonGenerator or Workspace.SpawnLocation.
 local LOBBY_SPAWN_CFRAME = CFrame.new(0, 5, 0)
@@ -297,10 +295,9 @@ local function hookPlayerDeath(player: Player, runDoneSignal: BindableEvent)
 	end
 end
 
--- Wire up the three-step win sequence built by DungeonGenerator.
--- Step 1: player opens the hatch (press E) → hatch swings open, ladder prompt enables.
--- Step 2: player climbs down (press E at ladder anchor) → teleported to sewer room.
--- Step 3: player holds E at sewer grate for 2.5 s → win fires.
+-- Wire up the two-step win sequence built by DungeonGenerator.
+-- Step 1: player opens the hatch (press E) → hatch swings open, revealing the shaft.
+-- Step 2: player climbs down the TrussPart ladder and holds E at the sewer grate → win fires.
 -- params: runDoneSignal
 local function hookWinSequence(runDoneSignal: BindableEvent)
 	-- Step 1 — Hatch open
@@ -320,37 +317,10 @@ local function hookWinSequence(runDoneSignal: BindableEvent)
 			local halfDepth = hatch.Size.Z / 2
 			local hingeOff  = CFrame.new(0, 0, halfDepth)
 			hatch.CFrame    = hatch.CFrame * hingeOff * CFrame.Angles(-math.pi / 2, 0, 0) * hingeOff:Inverse()
-			for _, ladderInst in ipairs(CollectionService:GetTagged(WIN_LADDER_TAG)) do
-				local lp = ladderInst:FindFirstChildOfClass("ProximityPrompt")
-				if lp then lp.Enabled = true end
-			end
 		end))
 	end
 
-	-- Step 2 — Ladder descent
-	for _, inst in ipairs(CollectionService:GetTagged(WIN_LADDER_TAG)) do
-		if not inst:IsA("BasePart") then continue end
-		local ladderAnchor = inst :: BasePart
-		local prompt = ladderAnchor:FindFirstChildOfClass("ProximityPrompt")
-		if not prompt then continue end
-
-		trackConn(prompt.Triggered:Connect(function(trigPlayer: Player)
-			if currentState ~= STATE.RUNNING then return end
-			if not livingPlayers[trigPlayer] then return end
-			local char = trigPlayer.Character
-			if not char then return end
-			local spawnInsts = CollectionService:GetTagged(WIN_SEWER_SPAWN_TAG)
-			local spawnCF: CFrame
-			if #spawnInsts > 0 and spawnInsts[1]:IsA("BasePart") then
-				spawnCF = (spawnInsts[1] :: BasePart).CFrame
-			else
-				spawnCF = ladderAnchor.CFrame * CFrame.new(0, -17, 0)
-			end
-			char:PivotTo(spawnCF)
-		end))
-	end
-
-	-- Step 3 — Sewer grate (hold E → win)
+	-- Step 2 — Sewer grate (hold E → win)
 	for _, inst in ipairs(CollectionService:GetTagged(WIN_GRATE_TAG)) do
 		local prompt = inst:FindFirstChildOfClass("ProximityPrompt")
 		if not prompt then continue end
