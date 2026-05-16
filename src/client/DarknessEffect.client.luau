@@ -58,8 +58,8 @@ local soundRumble = makeAmbientSound("DarknessRumble", "rbxassetid://9125351901"
 -- shrinks. CFrame (center position) is snapped directly on each server update
 -- because center drift per tick is too small to perceive.
 
-local BARRIER_HEIGHT      = 30      -- studs tall; clears dungeon walls
-local BARRIER_Y           = 18      -- bottom cap at Y=3, clears FLOOR_LIFT(0.5) to avoid z-fighting
+local BARRIER_HEIGHT      = 60      -- extended so bottom cap sits underground (-27 studs)
+local BARRIER_Y           = 3       -- center Y; top stays at 33, bottom at -27 (below floor)
 local BARRIER_COLOR       = Color3.fromRGB(0, 120, 255)
 local BARRIER_TRANSPARENCY = 0.5
 local BARRIER_UPRIGHT     = CFrame.Angles(0, 0, math.pi / 2)
