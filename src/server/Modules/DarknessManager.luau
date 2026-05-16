@@ -114,9 +114,9 @@ function DarknessManager.start(spawnCFrame: CFrame)
 	part.CanCollide = false
 	part.CastShadow = false
 	part.Size = Vector3.new(20, 4000, 4000)
-	part.Color = Color3.fromRGB(255, 0, 0)
-	part.Material = Enum.Material.Neon
-	part.Transparency = 0
+	part.Color = Color3.fromRGB(3, 0, 6)
+	part.Material = Enum.Material.SmoothPlastic
+	part.Transparency = 0.45
 	part.CFrame = CFrame.new(0, -10000, 0)
 	part.Parent = workspace
 	wallPart = part

@@ -18,36 +18,50 @@ local Config = require(Shared:WaitForChild("Config"))
 
 local WARNING_DISTANCE: number = Config.DARKNESS.WARNING_DISTANCE
 local CEILING_LIGHT_TAG        = "CeilingLight"
-local CEILING_LIGHT_MAX        = 1.5   -- must match DungeonGenerator's CEILING_LIGHT_BRIGHTNESS
+local CEILING_LIGHT_MAX        = 0.375  -- must match DungeonGenerator's CEILING_LIGHT_BRIGHTNESS
 
--- ── Wall wind sound ────────────────────────────────────────────────────────
+-- ── Wall sounds (layered) ──────────────────────────────────────────────────
+-- Two sounds parented to the wall Part so 3D rolloff handles proximity volume.
+-- Layer 1: slow wind ambience (base tone, peaceful but eerie)
+-- Layer 2: weird rumbling ambience (chaos layer, audible from further away)
 
-local activeWindSound: Sound? = nil
+local activeWallSounds: {Sound} = {}
 
-local function attachWindSound(wallPart: BasePart)
-	local snd = Instance.new("Sound")
-	snd.Name = "DarknessWind"
-	snd.SoundId = "rbxassetid://8355232958"
-	snd.Looped = true
-	snd.Volume = 1
-	snd.PlaybackSpeed = 0.7
-	snd.RollOffMinDistance = 8
-	snd.RollOffMaxDistance = WARNING_DISTANCE * 3
-	snd.RollOffMode = Enum.RollOffMode.InverseTapered
-	snd.Parent = wallPart
-	snd:Play()
-	activeWindSound = snd
+local function attachWallSounds(wallPart: BasePart)
+	local function makeSound(name: string, id: string, volume: number, speed: number, minDist: number, maxDist: number): Sound
+		local snd = Instance.new("Sound")
+		snd.Name = name
+		snd.SoundId = id
+		snd.Looped = true
+		snd.Volume = volume
+		snd.PlaybackSpeed = speed
+		snd.RollOffMinDistance = minDist
+		snd.RollOffMaxDistance = maxDist
+		snd.RollOffMode = Enum.RollOffMode.InverseTapered
+		snd.Parent = wallPart
+		snd:Play()
+		return snd
+	end
+
+	table.insert(activeWallSounds, makeSound(
+		"DarknessWind",   "rbxassetid://8355232958",
+		0.9, 0.7, 8, WARNING_DISTANCE * 3
+	))
+	table.insert(activeWallSounds, makeSound(
+		"DarknessRumble", "rbxassetid://9125351901",  -- Afterworld Weird Rumbling Ambience
+		0.75, 0.85, 20, WARNING_DISTANCE * 5
+	))
 end
 
 workspace.ChildAdded:Connect(function(child)
 	if child.Name == "DarknessWall" and child:IsA("BasePart") then
-		attachWindSound(child :: BasePart)
+		attachWallSounds(child :: BasePart)
 	end
 end)
 
 local existingWall = workspace:FindFirstChild("DarknessWall")
 if existingWall and existingWall:IsA("BasePart") then
-	attachWindSound(existingWall :: BasePart)
+	attachWallSounds(existingWall :: BasePart)
 end
 
 -- ── Warning banner ─────────────────────────────────────────────────────────
@@ -86,12 +100,11 @@ local currentWallX: number? = nil
 local function clearAll()
 	currentWallX = nil
 	banner.Visible = false
-	if activeWindSound then
-		activeWindSound:Stop()
-		activeWindSound = nil
+	for _, snd in ipairs(activeWallSounds) do
+		snd:Stop()
 	end
-	-- Ceiling lights are destroyed with the Dungeon folder server-side;
-	-- no explicit reset needed here.
+	table.clear(activeWallSounds)
+	-- Ceiling lights are destroyed with the Dungeon folder server-side.
 end
 
 -- ── Server event ───────────────────────────────────────────────────────────

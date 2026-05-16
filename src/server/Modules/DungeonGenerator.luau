@@ -41,7 +41,7 @@ local NOOK_CHANCE    = 0.65
 local DUNGEON_BRICK_COLOR = BrickColor.new("Dark grey")
 
 local CEILING_LIGHT_TAG        = "CeilingLight"
-local CEILING_LIGHT_BRIGHTNESS = 1.5
+local CEILING_LIGHT_BRIGHTNESS = 0.375  -- 75% dimmer than original 1.5
 local CEILING_LIGHT_RANGE      = 48
 local CEILING_LIGHT_COLOR      = Color3.fromRGB(255, 200, 130)
 
@@ -276,8 +276,7 @@ local function buildRoom(
 	lightPart.Anchored = true
 	lightPart.CanCollide = false
 	lightPart.CastShadow = false
-	lightPart.Material = Enum.Material.Neon
-	lightPart.Color = CEILING_LIGHT_COLOR
+	lightPart.Transparency = 1  -- invisible anchor; visible panel caused z-fighting
 	lightPart.Parent = parent
 
 	local pointLight = Instance.new("PointLight")
