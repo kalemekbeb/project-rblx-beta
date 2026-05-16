@@ -25,7 +25,10 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 
-local EXIT_TILE_TAG = "ExitTile"
+local WIN_HATCH_TAG       = "WinHatch"
+local WIN_LADDER_TAG      = "WinLadder"
+local WIN_GRATE_TAG       = "WinGrate"
+local WIN_SEWER_SPAWN_TAG = "WinSewerSpawn"
 local SPECTATOR_CFRAME = CFrame.new(0, -500, 0)
 -- TODO Phase 4: lobby CFrame should come from DungeonGenerator or Workspace.SpawnLocation.
 local LOBBY_SPAWN_CFRAME = CFrame.new(0, 5, 0)
@@ -294,32 +297,67 @@ local function hookPlayerDeath(player: Player, runDoneSignal: BindableEvent)
 	end
 end
 
--- Hook a single ExitTile-tagged BasePart's Touched event. The first living player to
--- touch any ExitTile wins for the team.
-local function hookExitPart(part: Instance, runDoneSignal: BindableEvent)
-	if not part:IsA("BasePart") then
-		return
-	end
-	local conn = part.Touched:Connect(function(hit: BasePart)
-		if currentState ~= STATE.RUNNING then
-			return
-		end
-		if winnerPlayer then
-			return
-		end
-		local model = hit:FindFirstAncestorOfClass("Model")
-		if not model then
-			return
-		end
-		local player = Players:GetPlayerFromCharacter(model)
-		if not player or not livingPlayers[player] then
-			return
-		end
+-- Wire up the three-step win sequence built by DungeonGenerator.
+-- Step 1: player opens the hatch (press E) → hatch swings open, ladder prompt enables.
+-- Step 2: player climbs down (press E at ladder anchor) → teleported to sewer room.
+-- Step 3: player holds E at sewer grate for 2.5 s → win fires.
+-- params: runDoneSignal
+local function hookWinSequence(runDoneSignal: BindableEvent)
+	-- Step 1 — Hatch open
+	for _, inst in ipairs(CollectionService:GetTagged(WIN_HATCH_TAG)) do
+		if not inst:IsA("BasePart") then continue end
+		local hatch = inst :: BasePart
+		local prompt = hatch:FindFirstChildOfClass("ProximityPrompt")
+		if not prompt then continue end
 
-		winnerPlayer = player
-		runDoneSignal:Fire()
-	end)
-	trackConn(conn)
+		trackConn(prompt.Triggered:Connect(function(_trigPlayer: Player)
+			if currentState ~= STATE.RUNNING then return end
+			prompt.Enabled   = false
+			hatch.CanCollide = false
+			hatch.CFrame     = hatch.CFrame * CFrame.Angles(math.pi / 2, 0, 0)
+			for _, ladderInst in ipairs(CollectionService:GetTagged(WIN_LADDER_TAG)) do
+				local lp = ladderInst:FindFirstChildOfClass("ProximityPrompt")
+				if lp then lp.Enabled = true end
+			end
+		end))
+	end
+
+	-- Step 2 — Ladder descent
+	for _, inst in ipairs(CollectionService:GetTagged(WIN_LADDER_TAG)) do
+		if not inst:IsA("BasePart") then continue end
+		local ladderAnchor = inst :: BasePart
+		local prompt = ladderAnchor:FindFirstChildOfClass("ProximityPrompt")
+		if not prompt then continue end
+
+		trackConn(prompt.Triggered:Connect(function(trigPlayer: Player)
+			if currentState ~= STATE.RUNNING then return end
+			if not livingPlayers[trigPlayer] then return end
+			local char = trigPlayer.Character
+			if not char then return end
+			local spawnInsts = CollectionService:GetTagged(WIN_SEWER_SPAWN_TAG)
+			local spawnCF: CFrame
+			if #spawnInsts > 0 and spawnInsts[1]:IsA("BasePart") then
+				spawnCF = (spawnInsts[1] :: BasePart).CFrame
+			else
+				spawnCF = ladderAnchor.CFrame * CFrame.new(0, -17, 0)
+			end
+			char:PivotTo(spawnCF)
+		end))
+	end
+
+	-- Step 3 — Sewer grate (hold E → win)
+	for _, inst in ipairs(CollectionService:GetTagged(WIN_GRATE_TAG)) do
+		local prompt = inst:FindFirstChildOfClass("ProximityPrompt")
+		if not prompt then continue end
+
+		trackConn(prompt.Triggered:Connect(function(trigPlayer: Player)
+			if currentState ~= STATE.RUNNING then return end
+			if winnerPlayer then return end
+			if not livingPlayers[trigPlayer] then return end
+			winnerPlayer = trigPlayer
+			runDoneSignal:Fire()
+		end))
+	end
 end
 
 -- Disconnect mid-run counts as elimination. If the disconnecting player was the last
@@ -382,14 +420,7 @@ local function doRun(): RunResult
 		hookPlayerDeath(player, runDoneSignal)
 	end
 
-	for _, part in ipairs(CollectionService:GetTagged(EXIT_TILE_TAG)) do
-		hookExitPart(part, runDoneSignal)
-	end
-	-- Also catch ExitTile parts tagged after the run starts (e.g., dungeon parts that
-	-- stream in slightly after generate() returns).
-	trackConn(CollectionService:GetInstanceAddedSignal(EXIT_TILE_TAG):Connect(function(part)
-		hookExitPart(part, runDoneSignal)
-	end))
+	hookWinSequence(runDoneSignal)
 
 	hookDisconnects(runDoneSignal)
 
