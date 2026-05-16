@@ -314,7 +314,12 @@ local function hookWinSequence(runDoneSignal: BindableEvent)
 			if currentState ~= STATE.RUNNING then return end
 			prompt.Enabled   = false
 			hatch.CanCollide = false
-			hatch.CFrame     = hatch.CFrame * CFrame.Angles(math.pi / 2, 0, 0)
+			-- Pivot from the +Z edge so the free edge swings down into the shaft.
+			-- Formula: oldCF * hingeOffset * rotation * hingeOffset:Inverse()
+			-- rotates around a local offset point rather than the part's centre.
+			local halfDepth = hatch.Size.Z / 2
+			local hingeOff  = CFrame.new(0, 0, halfDepth)
+			hatch.CFrame    = hatch.CFrame * hingeOff * CFrame.Angles(-math.pi / 2, 0, 0) * hingeOff:Inverse()
 			for _, ladderInst in ipairs(CollectionService:GetTagged(WIN_LADDER_TAG)) do
 				local lp = ladderInst:FindFirstChildOfClass("ProximityPrompt")
 				if lp then lp.Enabled = true end
