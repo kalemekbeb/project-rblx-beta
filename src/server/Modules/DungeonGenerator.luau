@@ -389,6 +389,45 @@ local function buildZCorridor(parent: Instance, centerX: number, startZ: number,
 	buildCeiling(parent, centerX, centerZ, corridorWidth + WALL_THICKNESS * 2, length)
 end
 
+-- Place a wall torch (wood stick + Fire + warm PointLight) at pos.
+-- Tagged as CeilingLight so DarknessEffect dims it as the zone contracts.
+-- params: parent, pos
+local function buildTorch(parent: Instance, pos: Vector3)
+	local handle = Instance.new("Part")
+	handle.Size       = Vector3.new(0.2, 1, 0.2)
+	handle.CFrame     = CFrame.new(pos)
+	handle.Anchored   = true
+	handle.CanCollide = false
+	handle.CastShadow = false
+	handle.Material   = Enum.Material.Wood
+	handle.Color      = Color3.fromRGB(85, 55, 25)
+	handle.Parent     = parent
+
+	local fireAnchor = Instance.new("Part")
+	fireAnchor.Size        = Vector3.new(0.1, 0.1, 0.1)
+	fireAnchor.CFrame      = CFrame.new(pos + Vector3.new(0, 0.65, 0))
+	fireAnchor.Anchored    = true
+	fireAnchor.CanCollide  = false
+	fireAnchor.Transparency = 1
+	fireAnchor.CastShadow  = false
+	fireAnchor.Parent      = parent
+
+	local fire = Instance.new("Fire")
+	fire.Size           = 2
+	fire.Heat           = 5
+	fire.Color          = Color3.fromRGB(255, 110, 15)
+	fire.SecondaryColor = Color3.fromRGB(255, 190, 40)
+	fire.Parent         = fireAnchor
+
+	local light = Instance.new("PointLight")
+	light.Range      = 18
+	light.Brightness = 8
+	light.Color      = Color3.fromRGB(255, 140, 50)
+	light.Parent     = fireAnchor
+
+	CollectionService:AddTag(fireAnchor, CEILING_LIGHT_TAG)
+end
+
 --==========================================================
 -- Lighting
 --==========================================================
@@ -615,6 +654,19 @@ function DungeonGenerator.generate(): DungeonGenResult
 	gratePrompt.HoldDuration          = 2.5
 	gratePrompt.Parent                = grate
 	CollectionService:AddTag(grate, WIN_GRATE_TAG)
+
+	-- Torch pass — runs after all geometry is complete so a failure can't abort the dungeon.
+	local torchInset = 1.5
+	for row = 0, GRID - 1 do
+		for col = 0, GRID - 1 do
+			local cx   = colToX(col)
+			local cz   = rowToZ(row)
+			local h    = half  -- tileSize / 2, already computed above
+			local torchY = FLOOR_LIFT + 4.5
+			pcall(buildTorch, folder, Vector3.new(cx - h + torchInset, torchY, cz - h + torchInset))
+			pcall(buildTorch, folder, Vector3.new(cx + h - torchInset, torchY, cz + h - torchInset))
+		end
+	end
 
 	return {
 		spawnCFrame    = CFrame.new(spawnPos.X, spawnPos.Y + 5, spawnPos.Z),
