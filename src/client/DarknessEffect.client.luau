@@ -174,15 +174,39 @@ bannerLabel.TextStrokeTransparency = 0.2
 bannerLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
 bannerLabel.Parent = banner
 
+-- "Inside darkness" banner — shown whenever the player is outside the safe zone.
+local dangerBanner = Instance.new("Frame")
+dangerBanner.Size = UDim2.new(1, 0, 0, 70)
+dangerBanner.Position = UDim2.new(0, 0, 0.5, -35)
+dangerBanner.BackgroundColor3 = Color3.fromRGB(80, 0, 0)
+dangerBanner.BackgroundTransparency = 0.2
+dangerBanner.BorderSizePixel = 0
+dangerBanner.Visible = false
+dangerBanner.Parent = warningGui
+
+local dangerLabel = Instance.new("TextLabel")
+dangerLabel.Size = UDim2.fromScale(1, 1)
+dangerLabel.BackgroundTransparency = 1
+dangerLabel.Text = "GET BACK TO THE LIGHT — DARKNESS IS CONSUMING YOU"
+dangerLabel.TextColor3 = Color3.fromRGB(255, 60, 60)
+dangerLabel.Font = Enum.Font.GothamBold
+dangerLabel.TextScaled = true
+dangerLabel.TextStrokeTransparency = 0.1
+dangerLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+dangerLabel.Parent = dangerBanner
+
 -- ── State ──────────────────────────────────────────────────────────────────
 
 local currentCenter: Vector3? = nil
 local currentRadius: number? = nil
+local initialWarningShown = false
 
 local function clearAll()
 	currentCenter = nil
 	currentRadius = nil
+	initialWarningShown = false
 	banner.Visible = false
+	dangerBanner.Visible = false
 	soundWind.Volume   = 0
 	soundRumble.Volume = 0
 	if activeSizeTween then
@@ -212,6 +236,15 @@ task.spawn(function()
 		end
 		currentCenter = center
 		currentRadius = radius
+
+		-- Show "closing in" banner once when darkness first starts moving, then auto-hide.
+		if not initialWarningShown then
+			initialWarningShown = true
+			banner.Visible = true
+			task.delay(4, function()
+				banner.Visible = false
+			end)
+		end
 
 		-- Dark global lighting on first activation; warm light tracks zone centre.
 		applyDangerLighting()
@@ -249,12 +282,12 @@ RunService.Heartbeat:Connect(function()
 		distToEdge = math.huge
 	end
 
-	-- Warning banner: visible when player is within WARNING_DISTANCE of the edge.
-	if distToEdge < WARNING_DISTANCE then
-		banner.Visible = true
-		banner.BackgroundTransparency = 0.05 + math.abs(math.sin(os.clock() * 5)) * 0.25
+	-- Inside-darkness warning: shown while player is outside the safe zone.
+	if distToEdge < 0 then
+		dangerBanner.Visible = true
+		dangerBanner.BackgroundTransparency = 0.1 + math.abs(math.sin(os.clock() * 4)) * 0.25
 	else
-		banner.Visible = false
+		dangerBanner.Visible = false
 	end
 
 	-- Ambient audio: silent when far inside, swells to full at the edge and beyond.
