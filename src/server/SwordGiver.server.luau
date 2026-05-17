@@ -47,10 +47,10 @@ local function createSword(): Tool
 	guardWeld.C0 = CFrame.new(0, 0, -0.7)
 	guardWeld.Parent = handle
 
-	-- Blade extending forward from the grip (12 studs; near end starts just past the guard at Z=-0.8).
+	-- Blade extending forward from the grip (4 studs; near end starts just past the guard at Z=-0.8).
 	local blade = Instance.new("Part")
 	blade.Name = "Blade"
-	blade.Size = Vector3.new(0.15, 0.15, 12)
+	blade.Size = Vector3.new(0.15, 0.15, 4)
 	blade.BrickColor = BrickColor.new("Medium stone grey")
 	blade.Material = Enum.Material.SmoothPlastic
 	blade.CanCollide = false
@@ -59,15 +59,15 @@ local function createSword(): Tool
 	local bladeWeld = Instance.new("Weld")
 	bladeWeld.Part0 = handle
 	bladeWeld.Part1 = blade
-	bladeWeld.C0 = CFrame.new(0, 0, -6.8)   -- centre of 12-stud blade (near end at Z=-0.8, tip at Z=-12.8)
+	bladeWeld.C0 = CFrame.new(0, 0, -2.8)   -- centre of 4-stud blade (near end at Z=-0.8, tip at Z=-4.8)
 	bladeWeld.Parent = handle
 
 	-- Three invisible hit-segment Parts welded along the blade length.
-	-- base → mid → tip from handle outward, evenly spaced across 12 studs (centres of thirds).
+	-- base → mid → tip from handle outward, evenly spaced across 4 studs (centres of thirds).
 	local segDefs = {
-		{ name = "BaseSegment", segType = "base", zOffset = -2.8  },
-		{ name = "MidSegment",  segType = "mid",  zOffset = -6.8  },
-		{ name = "TipSegment",  segType = "tip",  zOffset = -10.8 },
+		{ name = "BaseSegment", segType = "base", zOffset = -1.5 },
+		{ name = "MidSegment",  segType = "mid",  zOffset = -2.8 },
+		{ name = "TipSegment",  segType = "tip",  zOffset = -4.1 },
 	}
 
 	for _, def in ipairs(segDefs) do
@@ -97,6 +97,30 @@ local function giveSword(player: Player)
 		return
 	end
 	local sword = createSword()
+
+	local leftGrip: Weld? = nil
+	sword.Equipped:Connect(function()
+		local char = player.Character
+		if not char then return end
+		local handle  = sword:FindFirstChild("Handle") :: BasePart?
+		local leftArm = char:FindFirstChild("Left Arm") :: BasePart?
+		if not handle or not leftArm then return end
+		local weld = Instance.new("Weld")
+		weld.Name   = "LeftGrip"
+		weld.Part0  = handle   -- handle is the anchor (already positioned by RightGrip)
+		weld.Part1  = leftArm  -- left arm is pulled to follow
+		weld.C0 = CFrame.new(0, 0, 0.3)
+		weld.C1 = CFrame.new(0, -1, 0) * CFrame.Angles(0, 0, math.rad(-30))
+		weld.Parent = handle
+		leftGrip = weld
+	end)
+	sword.Unequipped:Connect(function()
+		if leftGrip then
+			leftGrip:Destroy()
+			leftGrip = nil
+		end
+	end)
+
 	sword.Parent = player.Backpack
 end
 

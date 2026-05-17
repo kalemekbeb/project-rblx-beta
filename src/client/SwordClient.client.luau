@@ -49,13 +49,13 @@ local function vmPart(size: Vector3, color: Color3): Part
 	return p
 end
 
-local upperArm = vmPart(Vector3.new(0.35, 0.90, 0.35), SKIN_COLOR)
-local lowerArm = vmPart(Vector3.new(0.32, 0.85, 0.32), SKIN_COLOR)
-local vmHandle = vmPart(Vector3.new(0.22, 0.70, 0.22), HANDLE_COLOR)
-local vmGuard  = vmPart(Vector3.new(0.70, 0.12, 0.15), GUARD_COLOR)
-local vmBlade  = vmPart(Vector3.new(0.12, 3.00, 0.12), BLADE_COLOR)
+local rightHand = vmPart(Vector3.new(0.32, 0.32, 0.32), SKIN_COLOR)
+local leftHand  = vmPart(Vector3.new(0.32, 0.32, 0.32), SKIN_COLOR)
+local vmHandle  = vmPart(Vector3.new(0.22, 0.70, 0.22), HANDLE_COLOR)
+local vmGuard   = vmPart(Vector3.new(0.70, 0.12, 0.15), GUARD_COLOR)
+local vmBlade   = vmPart(Vector3.new(0.12, 3.00, 0.12), BLADE_COLOR)
 
-local vmParts = { upperArm, lowerArm, vmHandle, vmGuard, vmBlade }
+local vmParts = { rightHand, leftHand, vmHandle, vmGuard, vmBlade }
 
 local function setVisible(on: boolean)
 	local t = on and 0 or 1
@@ -68,44 +68,52 @@ end
 -- Shoulder is the origin. Parts hang in the -Y direction from there.
 -- Guard is rotated 90° around Z so its length goes across the arm (crossguard).
 
+-- Right arm (sword hand)
 local SHOULDER_OFFSET = CFrame.new(0.85, -0.35, -1.0)
-local BASE_TILT       = math.rad(30)   -- arm hangs mostly downward; blade extends upward
+local BASE_TILT       = math.rad(30)
 
--- Arm hangs down in -Y arm-space. Sword is held at the wrist with blade pointing
--- UP (positive Y arm-space), matching the third-person longsword-at-rest grip.
-local UPPER_LOCAL  = CFrame.new(0.00, -0.45, 0)
-local LOWER_LOCAL  = CFrame.new(0.00, -1.33, 0)
-local HANDLE_LOCAL = CFrame.new(0.05, -1.40, 0)                                      -- handle gripped at wrist
-local GUARD_LOCAL  = CFrame.new(0.05, -0.99, 0) * CFrame.Angles(0, 0, math.rad(90)) -- guard above handle
-local BLADE_LOCAL  = CFrame.new(0.05,  0.57, 0)                                      -- blade extends upward from guard
+local HANDLE_LOCAL = CFrame.new(0.05, -1.40, 0)
+local GUARD_LOCAL  = CFrame.new(0.05, -0.99, 0) * CFrame.Angles(0, 0, math.rad(90))
+local BLADE_LOCAL  = CFrame.new(0.05,  0.57, 0)
+
+-- Left hand sits just below the right hand on the handle (toward the pommel).
+local LEFT_HAND_OFFSET = CFrame.new(0, -0.30, 0)
 
 -- ── Swing state ──────────────────────────────────────────────────────────────
--- swingDelta offsets BASE_TILT each frame.
--- Negative = arm pulls back. Positive = arm sweeps forward.
+-- pitchDelta: forward tilt offset from BASE_TILT (positive = blade sweeps down)
+-- rollDelta:  lateral tilt (negative = left, positive = right)
 
-local swingDelta = 0
+local pitchDelta = 0
+local rollDelta  = 0
 
 RunService.RenderStepped:Connect(function()
-	local shoulder = camera.CFrame * SHOULDER_OFFSET * CFrame.Angles(BASE_TILT + swingDelta, 0, 0)
-	upperArm.CFrame = shoulder * UPPER_LOCAL
-	lowerArm.CFrame = shoulder * LOWER_LOCAL
-	vmHandle.CFrame = shoulder * HANDLE_LOCAL
-	vmGuard.CFrame  = shoulder * GUARD_LOCAL
-	vmBlade.CFrame  = shoulder * BLADE_LOCAL
+	local shoulder = camera.CFrame * SHOULDER_OFFSET * CFrame.Angles(BASE_TILT + pitchDelta, 0, rollDelta)
+	rightHand.CFrame = shoulder * HANDLE_LOCAL
+	leftHand.CFrame  = shoulder * HANDLE_LOCAL * LEFT_HAND_OFFSET
+	vmHandle.CFrame  = shoulder * HANDLE_LOCAL
+	vmGuard.CFrame   = shoulder * GUARD_LOCAL
+	vmBlade.CFrame   = shoulder * BLADE_LOCAL
 end)
 
 -- ── Procedural swing animation ───────────────────────────────────────────────
 
 local isSwinging = false
 
-local WINDUP_TIME  = 0.20
-local SWING_TIME   = 0.30
-local RECOVER_TIME = 0.18
-local WINDUP_DELTA = math.rad(-70)   -- blade tilts further back over the shoulder
-local SWING_DELTA  = math.rad(85)    -- blade sweeps down and forward (overhead slash)
+local WINDUP_TIME  = 0.28   -- blade lifts back over head, out of view
+local SLASH_TIME   = 0.25   -- fast downward sweep
+local RETURN_TIME  = 0.60   -- slow return to holster
+
+local WINDUP_PITCH = math.rad(65)    -- positive = blade swings back behind the shoulder
+local WINDUP_ROLL  = math.rad(-15)   -- slight inward angle as it lifts
+local SLASH_PITCH  = math.rad(-140)
+local SLASH_ROLL   = math.rad(75)
 
 local function smoothstep(t: number): number
 	return t * t * (3 - 2 * t)
+end
+
+local function lerp(a: number, b: number, t: number): number
+	return a + (b - a) * t
 end
 
 local function playSwing()
@@ -113,30 +121,39 @@ local function playSwing()
 	isSwinging = true
 
 	local elapsed = 0
-	-- Windup: pull arm back
+
+	-- Phase 1: windup — blade lifts back over the shoulder, disappears above view
 	while elapsed < WINDUP_TIME do
 		elapsed += RunService.RenderStepped:Wait()
-		swingDelta = WINDUP_DELTA * smoothstep(math.clamp(elapsed / WINDUP_TIME, 0, 1))
+		local t = smoothstep(math.clamp(elapsed / WINDUP_TIME, 0, 1))
+		pitchDelta = lerp(0, WINDUP_PITCH, t)
+		rollDelta  = lerp(0, WINDUP_ROLL,  t)
 	end
+	pitchDelta = WINDUP_PITCH
+	rollDelta  = WINDUP_ROLL
 
-	-- Swing: sweep forward
+	-- Phase 2: slash — snappy diagonal sweep from windup position down to foot level
 	elapsed = 0
-	local fromDelta = swingDelta
-	while elapsed < SWING_TIME do
+	while elapsed < SLASH_TIME do
 		elapsed += RunService.RenderStepped:Wait()
-		local p = smoothstep(math.clamp(elapsed / SWING_TIME, 0, 1))
-		swingDelta = fromDelta + (SWING_DELTA - fromDelta) * p
+		local t = smoothstep(math.clamp(elapsed / SLASH_TIME, 0, 1))
+		pitchDelta = lerp(WINDUP_PITCH, SLASH_PITCH, t)
+		rollDelta  = lerp(WINDUP_ROLL,  SLASH_ROLL,  t)
 	end
+	pitchDelta = SLASH_PITCH
+	rollDelta  = SLASH_ROLL
 
-	-- Recover: return to rest
+	-- Phase 2: slow smooth return to holster — no bounce
 	elapsed = 0
-	local peakDelta = swingDelta
-	while elapsed < RECOVER_TIME do
+	while elapsed < RETURN_TIME do
 		elapsed += RunService.RenderStepped:Wait()
-		swingDelta = peakDelta * (1 - smoothstep(math.clamp(elapsed / RECOVER_TIME, 0, 1)))
+		local t = smoothstep(math.clamp(elapsed / RETURN_TIME, 0, 1))
+		pitchDelta = lerp(SLASH_PITCH, 0, t)
+		rollDelta  = lerp(SLASH_ROLL,  0, t)
 	end
 
-	swingDelta = 0
+	pitchDelta = 0
+	rollDelta  = 0
 	isSwinging = false
 end
 
@@ -162,11 +179,11 @@ end
 local function hookSword(tool: Tool)
 	tool.Equipped:Connect(function()
 		setVisible(true)
-		setToolVisible(tool, false)   -- hide the world-space sword
+		setToolVisible(tool, false)
 	end)
 	tool.Unequipped:Connect(function()
 		setVisible(false)
-		setToolVisible(tool, true)    -- restore world-space sword (e.g. dropped/visible to others)
+		setToolVisible(tool, true)
 	end)
 end
 
