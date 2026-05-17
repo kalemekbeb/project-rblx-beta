@@ -7,7 +7,7 @@
 local Config = {}
 
 Config.SWORD = {
-	BASE_DAMAGE = 15,
+	BASE_DAMAGE = 45,
 	TIP_MULTIPLIER = 2.0,
 	MID_MULTIPLIER = 1.0,
 	BASE_MULTIPLIER = 0.5,
@@ -41,6 +41,16 @@ Config.GAME = {
 	MAX_PLAYERS = 1, -- set back to 2 for production
 	COUNTDOWN_DURATION = 5,
 	END_DISPLAY_DURATION = 5,
+}
+
+Config.SKELETON = {
+	AGGRO_RANGE = 40,        -- studs; beyond this the skeleton idles
+	ATTACK_RANGE = 5,        -- studs; within this it swings instead of chasing
+	ATTACK_DAMAGE = 12,      -- HP per hit
+	ATTACK_COOLDOWN = 1.8,   -- seconds between swings
+	ATTACK_HIT_DELAY = 0.4,  -- seconds into attack anim when damage lands
+	WALK_ANIM_ID = "rbxassetid://83477454998440",
+	ATTACK_ANIM_ID = "",     -- fill in your attack animation ID here
 }
 
 return Config
