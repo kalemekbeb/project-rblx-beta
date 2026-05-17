@@ -5,10 +5,15 @@
 --           Portrait (bottom left) | Weapon + Minimap (bottom right)
 -- All positions use AnchorPoint + UDim2 for resolution independence.
 
-local Players = game:GetService("Players")
+local Players    = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local StarterGui = game:GetService("StarterGui")
 
-local player = Players.LocalPlayer
+-- Disable default Roblox UI — we supply our own HP bar and gold display
+StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
+StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+
+local player    = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 -- ─────────────────────────────────────────
@@ -141,18 +146,42 @@ for _, c in ipairs(cardinals) do
 	)
 end
 
--- Needle (rotates each frame toward world north)
-local needle = makeFrame(
-	compassBg,
-	"Needle",
+-- Needle container: Roblox rotates a Frame around its own center, not its AnchorPoint.
+-- Wrapping the needle in a full-compass-size transparent container means the container
+-- center == compass center, so rotating the container pivots the needle correctly.
+local needleContainer = makeFrame(compassBg, "NeedleContainer",
+	Vector2.new(0.5, 0.5),
+	UDim2.new(0.5, 0, 0.5, 0),
+	UDim2.new(1, 0, 1, 0),
+	Color3.fromRGB(0, 0, 0), 1)
+
+local needle = makeFrame(needleContainer, "Needle",
 	Vector2.new(0.5, 1),
 	UDim2.new(0.5, 0, 0.5, 0),
 	UDim2.new(0, 2, 0, 22),
-	Color3.fromRGB(220, 60, 60)
-)
+	Color3.fromRGB(220, 60, 60))
 addCorner(needle, 1)
 
--- Center pin
+-- Camera direction arrow: a separate container that rotates with the camera.
+-- The arrow child sits just outside the compass circle at the top and orbits
+-- around the edge as the camera turns, showing where you are looking.
+local camArrowContainer = makeFrame(compassBg, "CamArrowContainer",
+	Vector2.new(0.5, 0.5),
+	UDim2.new(0.5, 0, 0.5, 0),
+	UDim2.new(1, 0, 1, 0),
+	Color3.fromRGB(0, 0, 0), 1)
+
+local camArrow = Instance.new("Frame")
+camArrow.Name             = "CamArrow"
+camArrow.AnchorPoint      = Vector2.new(0.5, 1)
+camArrow.Position         = UDim2.new(0.5, 0, 0, -4)  -- 4 px above compass edge
+camArrow.Size             = UDim2.new(0, 10, 0, 10)
+camArrow.BackgroundColor3 = Color3.fromRGB(100, 200, 255)
+camArrow.BorderSizePixel  = 0
+camArrow.Parent           = camArrowContainer
+addCorner(camArrow, 2)
+
+-- Center pin (rendered last so it sits above the needle)
 local pin = makeFrame(compassBg, "Pin", Vector2.new(0.5, 0.5), UDim2.new(0.5, 0, 0.5, 0), UDim2.new(0, 5, 0, 5), C_GOLD)
 addCorner(pin, 3)
 
@@ -334,7 +363,73 @@ makeLabel(
 	Enum.TextXAlignment.Left
 )
 
--- Player dot on minimap
+-- ── Dungeon layout on minimap ─────────────────────────────────────────────
+-- The dungeon is always a fixed 3×3 grid. Room centers in world space:
+--   colToX(col) = col * 40       → col 0=0, 1=40, 2=80
+--   rowToZ(row) = (row-1) * 40   → row 0=-40, 1=0, 2=40
+-- World view mapped onto the minimap: X [-20, 100], Z [-60, 60] (range 120).
+local MAP_MIN_X   = -20
+local MAP_MIN_Z   = -60
+local MAP_RANGE   = 120   -- same on both axes so the grid stays square
+
+local TILE_SIZE   = 30
+local CORR_LEN    = 10
+local STRIDE      = TILE_SIZE + CORR_LEN   -- 40 studs between room centres
+
+local UV_ROOM     = TILE_SIZE / MAP_RANGE   -- 0.25 — room side in UV space
+local UV_CORR_LEN = CORR_LEN  / MAP_RANGE   -- 0.083 — corridor length
+local UV_CORR_W   = 6         / MAP_RANGE   -- 0.050 — corridor width
+
+local C_ROOM   = Color3.fromRGB(65,  58, 50)
+local C_EXIT   = Color3.fromRGB(95,  78, 22)
+local C_CORR   = Color3.fromRGB(48,  43, 36)
+
+local function worldToUV(wx: number, wz: number): (number, number)
+	return (wx - MAP_MIN_X) / MAP_RANGE,
+	       (wz - MAP_MIN_Z) / MAP_RANGE
+end
+
+local function drawTile(u: number, v: number, uw: number, vh: number, color: Color3)
+	local f = Instance.new("Frame")
+	f.AnchorPoint        = Vector2.new(0.5, 0.5)
+	f.Position           = UDim2.new(u, 0, v, 0)
+	f.Size               = UDim2.new(uw, 0, vh, 0)
+	f.BackgroundColor3   = color
+	f.BorderSizePixel    = 0
+	f.Parent             = minimap
+end
+
+-- 9 rooms
+for row = 0, 2 do
+	for col = 0, 2 do
+		local wx = col * STRIDE
+		local wz = (row - 1) * STRIDE
+		local u, v = worldToUV(wx, wz)
+		drawTile(u, v, UV_ROOM, UV_ROOM, (row == 1 and col == 1) and C_EXIT or C_ROOM)
+	end
+end
+
+-- 6 horizontal corridors (3 rows × 2 gaps each)
+for row = 0, 2 do
+	for col = 0, 1 do
+		local wx = col * STRIDE + TILE_SIZE / 2 + CORR_LEN / 2
+		local wz = (row - 1) * STRIDE
+		local u, v = worldToUV(wx, wz)
+		drawTile(u, v, UV_CORR_LEN, UV_CORR_W, C_CORR)
+	end
+end
+
+-- 6 vertical corridors (3 cols × 2 gaps each)
+for col = 0, 2 do
+	for row = 0, 1 do
+		local wx = col * STRIDE
+		local wz = (row - 1) * STRIDE + TILE_SIZE / 2 + CORR_LEN / 2
+		local u, v = worldToUV(wx, wz)
+		drawTile(u, v, UV_CORR_W, UV_CORR_LEN, C_CORR)
+	end
+end
+
+-- Player dot and direction arrow — created last so they render above the layout
 local playerDot = makeFrame(
 	minimap,
 	"PlayerDot",
@@ -345,7 +440,6 @@ local playerDot = makeFrame(
 )
 addCorner(playerDot, 3)
 
--- Direction arrow on minimap (small triangle-ish indicator)
 local dirArrow = makeFrame(
 	minimap,
 	"DirArrow",
@@ -409,8 +503,6 @@ else
 end
 
 -- Compass needle + minimap dot: update every render frame
-local MAP_HALF_RANGE = 200 -- studs from world origin that the minimap covers
-
 RunService.RenderStepped:Connect(function()
 	local cam = workspace.CurrentCamera
 	if not cam then
@@ -422,17 +514,19 @@ RunService.RenderStepped:Connect(function()
 	local lookFlat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
 	if lookFlat.Magnitude > 0.001 then
 		local yaw = math.atan2(lookFlat.X, -lookFlat.Z)
-		needle.Rotation = -math.deg(yaw)
-		dirArrow.Rotation = -math.deg(yaw)
+		needleContainer.Rotation    = -math.deg(yaw)
+		camArrowContainer.Rotation  =  math.deg(yaw)
+		dirArrow.Rotation           = -math.deg(yaw)
 	end
 
-	-- Minimap dot: map XZ world position to UV within the minimap square
+	-- Minimap dot: use same world→UV mapping as the layout tiles
 	local char = player.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local hrp  = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if hrp then
-		local u = math.clamp((hrp.Position.X + MAP_HALF_RANGE) / (MAP_HALF_RANGE * 2), 0.04, 0.96)
-		local v = math.clamp((hrp.Position.Z + MAP_HALF_RANGE) / (MAP_HALF_RANGE * 2), 0.04, 0.96)
+		local u, v = worldToUV(hrp.Position.X, hrp.Position.Z)
+		u = math.clamp(u, 0.04, 0.96)
+		v = math.clamp(v, 0.04, 0.96)
 		playerDot.Position = UDim2.new(u, -3, v, -3)
-		dirArrow.Position = UDim2.new(u, -1, v, -1)
+		dirArrow.Position  = UDim2.new(u, -1, v, -1)
 	end
 end)
