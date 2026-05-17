@@ -582,13 +582,14 @@ function DungeonGenerator.generate(): DungeonGenResult
 	-- Chain visual: stacked mesh links from sewer floor to dungeon floor underside.
 	-- Every other link is rotated 90° so they interlock like a real chain.
 	local CHAIN_MESH_ID = "rbxassetid://120295872934193"
-	local LINK_SPACING  = 1.2  -- studs between link centres
+	local LINK_SCALE    = Vector3.new(0.08, 0.08, 0.08)
+	local LINK_SPACING  = 0.5  -- studs between link centres
 	local chainZ        = exitCZ + shaftHalf - WALL_THICKNESS
 	local linkCount     = math.floor(shaftHeight / LINK_SPACING)
 
 	for i = 0, linkCount do
 		local link      = Instance.new("Part")
-		link.Size       = Vector3.new(0.6, 0.6, 0.6)
+		link.Size       = Vector3.new(0.3, 0.3, 0.3)
 		link.CFrame     = CFrame.new(exitCX, SEWER_Y + i * LINK_SPACING, chainZ)
 		                  * CFrame.Angles(0, math.rad((i % 2) * 90), 0)
 		link.Anchored   = true
@@ -600,7 +601,7 @@ function DungeonGenerator.generate(): DungeonGenResult
 		local mesh      = Instance.new("SpecialMesh")
 		mesh.MeshType   = Enum.MeshType.FileMesh
 		mesh.MeshId     = CHAIN_MESH_ID
-		mesh.Scale      = Vector3.new(1, 1, 1)
+		mesh.Scale      = LINK_SCALE
 		mesh.Parent     = link
 	end
 
