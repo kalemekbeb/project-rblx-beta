@@ -108,7 +108,13 @@ local DARK_AMBIENT    = Color3.fromRGB(0, 0, 0)
 local DARK_BRIGHTNESS = 0
 local DARK_FOG_COLOR  = Color3.fromRGB(0, 0, 0)
 local DARK_FOG_START  = 0
-local DARK_FOG_END    = 18   -- very tight fog — near-total blackout outside the zone
+local DARK_FOG_END    = 6    -- fog cuts to pure black at 6 studs
+
+-- ColorCorrectionEffect crushes any residual renderer brightness to zero.
+local colorCorrection = Instance.new("ColorCorrectionEffect")
+colorCorrection.Brightness = -1
+colorCorrection.Enabled    = false
+colorCorrection.Parent     = Lighting
 
 type SavedLighting = {
 	ambient: Color3,
@@ -131,11 +137,12 @@ local function applyDangerLighting()
 		fogEnd          = Lighting.FogEnd,
 	}
 	Lighting.Ambient        = DARK_AMBIENT
-	Lighting.OutdoorAmbient = DARK_AMBIENT  -- kills sky bleed
+	Lighting.OutdoorAmbient = DARK_AMBIENT
 	Lighting.Brightness     = DARK_BRIGHTNESS
 	Lighting.FogColor       = DARK_FOG_COLOR
 	Lighting.FogStart       = DARK_FOG_START
 	Lighting.FogEnd         = DARK_FOG_END
+	colorCorrection.Enabled = true
 end
 
 local function restoreLighting()
@@ -146,6 +153,7 @@ local function restoreLighting()
 	Lighting.FogColor       = savedLighting.fogColor
 	Lighting.FogStart       = savedLighting.fogStart
 	Lighting.FogEnd         = savedLighting.fogEnd
+	colorCorrection.Enabled = false
 	savedLighting = nil
 end
 
