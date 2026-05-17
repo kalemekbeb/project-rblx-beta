@@ -9,7 +9,18 @@
       "Bash(export PATH=\"$PATH:/c/Users/Kalef/AppData/Local/Programs/Python/Python311\")",
       "Bash(python playtest_runner.py)",
       "Bash(git commit -m ' *)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(git add *)",
+      "WebSearch",
+      "Bash(Get-ChildItem -Path \"C:\\\\Users\\\\Kalef\\\\OneDrive\\\\Desktop\\\\personal projects\\\\project-rblx-beta\\\\src\" -Recurse -Directory)",
+      "Bash(Select-Object -ExpandProperty FullName)",
+      "WebFetch(domain:create.roblox.com)",
+      "WebFetch(domain:devforum.roblox.com)",
+      "WebFetch(domain:www.robloxforum.com)",
+      "WebFetch(domain:tollbit.robloxforum.com)",
+      "WebFetch(domain:www.youtube.com)",
+      "Bash(git *)",
+      "PowerShell(Get-ChildItem -Path \"C:\\\\Users\\\\Kalef\\\\OneDrive\\\\Desktop\\\\personal projects\\\\project-rblx-beta\\\\assets\" -Recurse -Force | ForEach-Object { $_.FullName })"
     ]
   }
 }
