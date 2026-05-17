@@ -570,15 +570,39 @@ function DungeonGenerator.generate(): DungeonGenResult
 	sewerLight.Color      = Color3.fromRGB(80, 200, 80)
 	sewerLight.Parent     = sewerLightPart
 
-	-- TrussPart ladder — 2-stud-wide strip on the south inner wall; player climbs by walking into it.
+	-- Invisible TrussPart on the south wall — players climb it natively by walking into it.
 	local ladder = Instance.new("TrussPart")
-	ladder.Name      = "ShaftLadder"
-	ladder.Size      = Vector3.new(2, shaftHeight, WALL_THICKNESS)
-	ladder.CFrame    = CFrame.new(exitCX, shaftMidY, exitCZ + shaftHalf - WALL_THICKNESS)
-	ladder.Anchored  = true
-	ladder.Color     = Color3.fromRGB(80, 80, 80)
-	ladder.Material  = Enum.Material.Metal
-	ladder.Parent    = folder
+	ladder.Name         = "ShaftLadder"
+	ladder.Size         = Vector3.new(2, shaftHeight, WALL_THICKNESS)
+	ladder.CFrame       = CFrame.new(exitCX, shaftMidY, exitCZ + shaftHalf - WALL_THICKNESS)
+	ladder.Anchored     = true
+	ladder.Transparency = 1
+	ladder.Parent       = folder
+
+	-- Chain visual: stacked mesh links from sewer floor to dungeon floor underside.
+	-- Every other link is rotated 90° so they interlock like a real chain.
+	local CHAIN_MESH_ID = "rbxassetid://120295872934193"
+	local LINK_SPACING  = 1.2  -- studs between link centres
+	local chainZ        = exitCZ + shaftHalf - WALL_THICKNESS
+	local linkCount     = math.floor(shaftHeight / LINK_SPACING)
+
+	for i = 0, linkCount do
+		local link      = Instance.new("Part")
+		link.Size       = Vector3.new(0.6, 0.6, 0.6)
+		link.CFrame     = CFrame.new(exitCX, SEWER_Y + i * LINK_SPACING, chainZ)
+		                  * CFrame.Angles(0, math.rad((i % 2) * 90), 0)
+		link.Anchored   = true
+		link.CanCollide = false
+		link.Color      = Color3.fromRGB(80, 75, 65)
+		link.Material   = Enum.Material.Metal
+		link.Parent     = folder
+
+		local mesh      = Instance.new("SpecialMesh")
+		mesh.MeshType   = Enum.MeshType.FileMesh
+		mesh.MeshId     = CHAIN_MESH_ID
+		mesh.Scale      = Vector3.new(1, 1, 1)
+		mesh.Parent     = link
+	end
 
 	-- Sewer grate — hold E for 2.5 s to trigger the win.
 	local grate = Instance.new("Part")
