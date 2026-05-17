@@ -225,11 +225,14 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
 	if not hasSwordEquipped() then return end
 	task.spawn(playSwing)
-	if SwordSwingEvent then
-		SwordSwingEvent:FireServer()
-	else
-		warn("[SwordClient] swing ignored — SwordSwingEvent not ready yet")
-	end
+	task.spawn(function()
+		task.wait(WINDUP_TIME)  -- fire server-side hitbox when the visual slash begins
+		if SwordSwingEvent then
+			SwordSwingEvent:FireServer()
+		else
+			warn("[SwordClient] swing ignored — SwordSwingEvent not ready yet")
+		end
+	end)
 end)
 
 print("[SwordClient] setup complete")

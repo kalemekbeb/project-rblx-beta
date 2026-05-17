@@ -129,7 +129,10 @@ local function raycastSegment(
 	alreadyHit: { [Humanoid]: boolean }
 ): HitResult
 	local origin = segment.Position
-	local direction = segment.CFrame.LookVector * Config.SWORD.SEGMENT_RAY_LENGTH
+	local char = attacker.Character
+	local hrp   = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+	local direction = (hrp and hrp.CFrame.LookVector or segment.CFrame.LookVector)
+		* Config.SWORD.SEGMENT_RAY_LENGTH
 
 	local result = workspace:Raycast(origin, direction, raycastParams)
 	if not result then
