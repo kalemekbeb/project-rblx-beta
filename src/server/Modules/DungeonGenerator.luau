@@ -570,11 +570,12 @@ function DungeonGenerator.generate(): DungeonGenResult
 	sewerLight.Color      = Color3.fromRGB(80, 200, 80)
 	sewerLight.Parent     = sewerLightPart
 
-	-- Invisible TrussPart on the south wall — players climb it natively by walking into it.
+	-- Invisible TrussPart embedded in the south wall — inner face flush with shaft interior
+	-- so it doesn't protrude into the hole. Players climb by walking up to the south wall.
 	local ladder = Instance.new("TrussPart")
 	ladder.Name         = "ShaftLadder"
-	ladder.Size         = Vector3.new(2, shaftHeight, WALL_THICKNESS)
-	ladder.CFrame       = CFrame.new(exitCX, shaftMidY, exitCZ + shaftHalf - WALL_THICKNESS)
+	ladder.Size         = Vector3.new(1, shaftHeight, WALL_THICKNESS)
+	ladder.CFrame       = CFrame.new(exitCX, shaftMidY, exitCZ + shaftHalf)
 	ladder.Anchored     = true
 	ladder.Transparency = 1
 	ladder.Parent       = folder
