@@ -112,6 +112,7 @@ local DARK_FOG_END    = 18   -- very tight fog — near-total blackout outside t
 
 type SavedLighting = {
 	ambient: Color3,
+	outdoorAmbient: Color3,
 	brightness: number,
 	fogColor: Color3,
 	fogStart: number,
@@ -122,26 +123,29 @@ local savedLighting: SavedLighting? = nil
 local function applyDangerLighting()
 	if savedLighting then return end
 	savedLighting = {
-		ambient    = Lighting.Ambient,
-		brightness = Lighting.Brightness,
-		fogColor   = Lighting.FogColor,
-		fogStart   = Lighting.FogStart,
-		fogEnd     = Lighting.FogEnd,
+		ambient         = Lighting.Ambient,
+		outdoorAmbient  = Lighting.OutdoorAmbient,
+		brightness      = Lighting.Brightness,
+		fogColor        = Lighting.FogColor,
+		fogStart        = Lighting.FogStart,
+		fogEnd          = Lighting.FogEnd,
 	}
-	Lighting.Ambient    = DARK_AMBIENT
-	Lighting.Brightness = DARK_BRIGHTNESS
-	Lighting.FogColor   = DARK_FOG_COLOR
-	Lighting.FogStart   = DARK_FOG_START
-	Lighting.FogEnd     = DARK_FOG_END
+	Lighting.Ambient        = DARK_AMBIENT
+	Lighting.OutdoorAmbient = DARK_AMBIENT  -- kills sky bleed
+	Lighting.Brightness     = DARK_BRIGHTNESS
+	Lighting.FogColor       = DARK_FOG_COLOR
+	Lighting.FogStart       = DARK_FOG_START
+	Lighting.FogEnd         = DARK_FOG_END
 end
 
 local function restoreLighting()
 	if not savedLighting then return end
-	Lighting.Ambient    = savedLighting.ambient
-	Lighting.Brightness = savedLighting.brightness
-	Lighting.FogColor   = savedLighting.fogColor
-	Lighting.FogStart   = savedLighting.fogStart
-	Lighting.FogEnd     = savedLighting.fogEnd
+	Lighting.Ambient        = savedLighting.ambient
+	Lighting.OutdoorAmbient = savedLighting.outdoorAmbient
+	Lighting.Brightness     = savedLighting.brightness
+	Lighting.FogColor       = savedLighting.fogColor
+	Lighting.FogStart       = savedLighting.fogStart
+	Lighting.FogEnd         = savedLighting.fogEnd
 	savedLighting = nil
 end
 
