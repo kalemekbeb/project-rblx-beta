@@ -192,7 +192,7 @@ coinIcon.Parent = goldRow
 local goldLabel = makeLabel(
 	goldRow,
 	"GoldLabel",
-	"0",
+	"Coins: 0",
 	Vector2.new(0, 0.5),
 	UDim2.new(0, 28, 0.5, 0),
 	UDim2.new(1, -28, 1, 0),
@@ -268,6 +268,20 @@ makeLabel(
 	9,
 	Enum.TextXAlignment.Center
 )
+
+-- Load the player's headshot thumbnail asynchronously
+task.spawn(function()
+	local ok, url = pcall(function()
+		return Players:GetUserThumbnailAsync(
+			player.UserId,
+			Enum.ThumbnailType.HeadShot,
+			Enum.ThumbnailSize.Size100x100
+		)
+	end)
+	if ok and typeof(url) == "string" then
+		portraitImg.Image = url
+	end
+end)
 
 -- ─────────────────────────────────────────
 -- WEAPON DISPLAY  (bottom right, left of minimap)
@@ -467,9 +481,9 @@ local function hookGold(ls: Folder)
 	if not gold or not gold:IsA("IntValue") then
 		return
 	end
-	goldLabel.Text = tostring(gold.Value)
+	goldLabel.Text = "Coins: " .. tostring(gold.Value)
 	gold.Changed:Connect(function(val: number)
-		goldLabel.Text = tostring(val)
+		goldLabel.Text = "Coins: " .. tostring(val)
 	end)
 end
 
