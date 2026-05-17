@@ -579,31 +579,21 @@ function DungeonGenerator.generate(): DungeonGenResult
 	ladder.Transparency = 1
 	ladder.Parent       = folder
 
-	-- Chain visual: stacked mesh links from sewer floor to dungeon floor underside.
-	-- Every other link is rotated 90° so they interlock like a real chain.
-	local CHAIN_MESH_ID = "rbxassetid://120295872934193"
-	local LINK_SCALE    = Vector3.new(0.08, 0.08, 0.08)
-	local LINK_SPACING  = 0.5  -- studs between link centres
-	local chainZ        = exitCZ + shaftHalf - WALL_THICKNESS
-	local linkCount     = math.floor(shaftHeight / LINK_SPACING)
+	-- Single chain mesh hanging in the shaft centre.
+	local chain         = Instance.new("Part")
+	chain.Size          = Vector3.new(1, 1, 1)
+	chain.CFrame        = CFrame.new(exitCX, shaftMidY, exitCZ + shaftHalf - WALL_THICKNESS)
+	chain.Anchored      = true
+	chain.CanCollide    = false
+	chain.Color         = Color3.fromRGB(80, 75, 65)
+	chain.Material      = Enum.Material.Metal
+	chain.Parent        = folder
 
-	for i = 0, linkCount do
-		local link      = Instance.new("Part")
-		link.Size       = Vector3.new(0.3, 0.3, 0.3)
-		link.CFrame     = CFrame.new(exitCX, SEWER_Y + i * LINK_SPACING, chainZ)
-		                  * CFrame.Angles(0, math.rad((i % 2) * 90), 0)
-		link.Anchored   = true
-		link.CanCollide = false
-		link.Color      = Color3.fromRGB(80, 75, 65)
-		link.Material   = Enum.Material.Metal
-		link.Parent     = folder
-
-		local mesh      = Instance.new("SpecialMesh")
-		mesh.MeshType   = Enum.MeshType.FileMesh
-		mesh.MeshId     = CHAIN_MESH_ID
-		mesh.Scale      = LINK_SCALE
-		mesh.Parent     = link
-	end
+	local chainMesh     = Instance.new("SpecialMesh")
+	chainMesh.MeshType  = Enum.MeshType.FileMesh
+	chainMesh.MeshId    = "rbxassetid://120295872934193"
+	chainMesh.Scale     = Vector3.new(0.4, 0.4, 0.4)
+	chainMesh.Parent    = chain
 
 	-- Sewer grate — hold E for 2.5 s to trigger the win.
 	local grate = Instance.new("Part")
