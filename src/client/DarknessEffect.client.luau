@@ -307,16 +307,18 @@ RunService.Heartbeat:Connect(function()
 	soundWind.Volume   = 0.9  * audioT
 	soundRumble.Volume = 0.75 * audioT
 
-	-- Ceiling light dimming: each light fades out as the circle contracts past it.
+	-- Light dimming: each tagged light fades out as the darkness zone contracts past it.
+	-- MaxBrightness attribute lets torches (8) and ceiling lights (0.08) dim from their own peak.
 	local roomHalf = Config.DUNGEON.TILE_SIZE / 2
 	for _, lightPart in ipairs(CollectionService:GetTagged(CEILING_LIGHT_TAG)) do
 		if not lightPart:IsA("BasePart") then continue end
-		local lightPos = (lightPart :: BasePart).Position
-		local edgeDist = radius - (lightPos - center).Magnitude
-		local progress = math.clamp(1 - edgeDist / roomHalf, 0, 1)
+		local lightPos  = (lightPart :: BasePart).Position
+		local edgeDist  = radius - (lightPos - center).Magnitude
+		local progress  = math.clamp(1 - edgeDist / roomHalf, 0, 1)
+		local maxBright = (lightPart:GetAttribute("MaxBrightness") :: number?) or CEILING_LIGHT_MAX
 		local pl = lightPart:FindFirstChildOfClass("PointLight")
 		if pl then
-			pl.Brightness = CEILING_LIGHT_MAX * (1 - progress)
+			pl.Brightness = maxBright * (1 - progress)
 		end
 	end
 end)

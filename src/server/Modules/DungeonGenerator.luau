@@ -425,6 +425,7 @@ local function buildTorch(parent: Instance, pos: Vector3)
 	light.Color      = Color3.fromRGB(255, 140, 50)
 	light.Parent     = fireAnchor
 
+	fireAnchor:SetAttribute("MaxBrightness", 8)
 	CollectionService:AddTag(fireAnchor, CEILING_LIGHT_TAG)
 end
 
