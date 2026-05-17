@@ -440,12 +440,13 @@ local playerDot = makeFrame(
 )
 addCorner(playerDot, 3)
 
+-- Arrow is a child of the dot so rotating the dot pivots the arrow around the dot center
 local dirArrow = makeFrame(
-	minimap,
+	playerDot,
 	"DirArrow",
 	Vector2.new(0.5, 1),
-	UDim2.new(0.5, 0, 0.5, 0),
-	UDim2.new(0, 2, 0, 6),
+	UDim2.new(0.5, 0, 0, 0),  -- bottom edge flush with dot top, extends upward
+	UDim2.new(0, 2, 0, 8),
 	Color3.fromRGB(255, 100, 100)
 )
 
@@ -514,9 +515,9 @@ RunService.RenderStepped:Connect(function()
 	local lookFlat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
 	if lookFlat.Magnitude > 0.001 then
 		local yaw = math.atan2(lookFlat.X, -lookFlat.Z)
-		needleContainer.Rotation    = -math.deg(yaw)
-		camArrowContainer.Rotation  =  math.deg(yaw)
-		dirArrow.Rotation           = -math.deg(yaw)
+		needleContainer.Rotation    = math.deg(yaw)
+		camArrowContainer.Rotation  = math.deg(yaw)
+		playerDot.Rotation          = math.deg(yaw)
 	end
 
 	-- Minimap dot: use same world→UV mapping as the layout tiles
@@ -526,7 +527,6 @@ RunService.RenderStepped:Connect(function()
 		local u, v = worldToUV(hrp.Position.X, hrp.Position.Z)
 		u = math.clamp(u, 0.04, 0.96)
 		v = math.clamp(v, 0.04, 0.96)
-		playerDot.Position = UDim2.new(u, -3, v, -3)
-		dirArrow.Position  = UDim2.new(u, -1, v, -1)
+		playerDot.Position = UDim2.new(u, 0, v, 0)
 	end
 end)
