@@ -570,10 +570,10 @@ function DungeonGenerator.generate(): DungeonGenResult
 	sewerLight.Color      = Color3.fromRGB(80, 200, 80)
 	sewerLight.Parent     = sewerLightPart
 
-	-- TrussPart ladder — runs along the south inner wall; player climbs it natively by walking into it.
+	-- TrussPart ladder — 2-stud-wide strip on the south inner wall; player climbs by walking into it.
 	local ladder = Instance.new("TrussPart")
 	ladder.Name      = "ShaftLadder"
-	ladder.Size      = Vector3.new(HATCH_SIZE, shaftHeight, WALL_THICKNESS)
+	ladder.Size      = Vector3.new(2, shaftHeight, WALL_THICKNESS)
 	ladder.CFrame    = CFrame.new(exitCX, shaftMidY, exitCZ + shaftHalf - WALL_THICKNESS)
 	ladder.Anchored  = true
 	ladder.Color     = Color3.fromRGB(80, 80, 80)
