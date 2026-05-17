@@ -390,9 +390,14 @@ local function buildZCorridor(parent: Instance, centerX: number, startZ: number,
 end
 
 -- Place a wall torch (wood stick + Fire + warm PointLight) at pos.
--- Tagged as CeilingLight so DarknessEffect dims it as the zone contracts.
+-- Groups handle + fire into a Model tagged "DungeonTorch".
+-- DarknessEffect destroys the model when the zone contracts past it.
 -- params: parent, pos
 local function buildTorch(parent: Instance, pos: Vector3)
+	local model = Instance.new("Model")
+	model.Name   = "Torch"
+	model.Parent = parent
+
 	local handle = Instance.new("Part")
 	handle.Size       = Vector3.new(0.2, 1, 0.2)
 	handle.CFrame     = CFrame.new(pos)
@@ -401,7 +406,7 @@ local function buildTorch(parent: Instance, pos: Vector3)
 	handle.CastShadow = false
 	handle.Material   = Enum.Material.Wood
 	handle.Color      = Color3.fromRGB(85, 55, 25)
-	handle.Parent     = parent
+	handle.Parent     = model
 
 	local fireAnchor = Instance.new("Part")
 	fireAnchor.Size        = Vector3.new(0.1, 0.1, 0.1)
@@ -410,7 +415,7 @@ local function buildTorch(parent: Instance, pos: Vector3)
 	fireAnchor.CanCollide  = false
 	fireAnchor.Transparency = 1
 	fireAnchor.CastShadow  = false
-	fireAnchor.Parent      = parent
+	fireAnchor.Parent      = model
 
 	local fire = Instance.new("Fire")
 	fire.Size           = 2
@@ -425,8 +430,7 @@ local function buildTorch(parent: Instance, pos: Vector3)
 	light.Color      = Color3.fromRGB(255, 140, 50)
 	light.Parent     = fireAnchor
 
-	fireAnchor:SetAttribute("MaxBrightness", 8)
-	CollectionService:AddTag(fireAnchor, CEILING_LIGHT_TAG)
+	CollectionService:AddTag(model, "DungeonTorch")
 end
 
 --==========================================================

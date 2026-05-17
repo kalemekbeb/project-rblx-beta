@@ -301,18 +301,27 @@ RunService.Heartbeat:Connect(function()
 	soundWind.Volume   = 0.9  * audioT
 	soundRumble.Volume = 0.75 * audioT
 
-	-- Light dimming: each tagged light fades out as the darkness zone contracts past it.
-	-- MaxBrightness attribute lets torches (8) and ceiling lights (0.08) dim from their own peak.
+	-- Ceiling light dimming: fades as the zone contracts past each light.
 	local roomHalf = Config.DUNGEON.TILE_SIZE / 2
 	for _, lightPart in ipairs(CollectionService:GetTagged(CEILING_LIGHT_TAG)) do
 		if not lightPart:IsA("BasePart") then continue end
-		local lightPos  = (lightPart :: BasePart).Position
-		local edgeDist  = radius - (lightPos - center).Magnitude
-		local progress  = math.clamp(1 - edgeDist / roomHalf, 0, 1)
-		local maxBright = (lightPart:GetAttribute("MaxBrightness") :: number?) or CEILING_LIGHT_MAX
+		local lightPos = (lightPart :: BasePart).Position
+		local edgeDist = radius - (lightPos - center).Magnitude
+		local progress = math.clamp(1 - edgeDist / roomHalf, 0, 1)
 		local pl = lightPart:FindFirstChildOfClass("PointLight")
 		if pl then
-			pl.Brightness = maxBright * (1 - progress)
+			pl.Brightness = CEILING_LIGHT_MAX * (1 - progress)
+		end
+	end
+
+	-- Torch despawn: destroy the torch model the moment the zone passes it.
+	for _, torchModel in ipairs(CollectionService:GetTagged("DungeonTorch")) do
+		if not torchModel:IsA("Model") then continue end
+		local root = torchModel:FindFirstChildWhichIsA("BasePart")
+		if not root then continue end
+		local edgeDist = radius - ((root :: BasePart).Position - center).Magnitude
+		if edgeDist < 0 then
+			torchModel:Destroy()
 		end
 	end
 end)
