@@ -9,7 +9,6 @@ local RunService        = game:GetService("RunService")
 local UserInputService  = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
-local camera = workspace.CurrentCamera
 print("[SwordClient] script started")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -45,9 +44,18 @@ local function vmPart(size: Vector3, color: Color3): Part
 	p.CanCollide = false
 	p.CastShadow = false
 	p.Transparency = 1   -- hidden until sword equipped
-	p.Parent     = camera
+	p.Parent     = workspace.CurrentCamera
 	return p
 end
+
+-- Re-parent all viewmodel parts when Roblox replaces the CurrentCamera instance.
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	for _, p in ipairs(vmParts) do
+		p.Parent = cam
+	end
+end)
 
 local rightHand = vmPart(Vector3.new(0.32, 0.32, 0.32), SKIN_COLOR)
 local leftHand  = vmPart(Vector3.new(0.32, 0.32, 0.32), SKIN_COLOR)
@@ -87,7 +95,7 @@ local pitchDelta = 0
 local rollDelta  = 0
 
 RunService.RenderStepped:Connect(function()
-	local shoulder = camera.CFrame * SHOULDER_OFFSET * CFrame.Angles(BASE_TILT + pitchDelta, 0, rollDelta)
+	local shoulder = workspace.CurrentCamera.CFrame * SHOULDER_OFFSET * CFrame.Angles(BASE_TILT + pitchDelta, 0, rollDelta)
 	rightHand.CFrame = shoulder * HANDLE_LOCAL
 	leftHand.CFrame  = shoulder * HANDLE_LOCAL * LEFT_HAND_OFFSET
 	vmHandle.CFrame  = shoulder * HANDLE_LOCAL
@@ -176,7 +184,12 @@ local function setToolVisible(tool: Tool, on: boolean)
 	end
 end
 
+local hookedTools: { [Tool]: boolean } = {}
+
 local function hookSword(tool: Tool)
+	if hookedTools[tool] then return end
+	hookedTools[tool] = true
+
 	tool.Equipped:Connect(function()
 		setVisible(true)
 		setToolVisible(tool, false)
@@ -184,6 +197,9 @@ local function hookSword(tool: Tool)
 	tool.Unequipped:Connect(function()
 		setVisible(false)
 		setToolVisible(tool, true)
+	end)
+	tool.Destroying:Connect(function()
+		hookedTools[tool] = nil
 	end)
 end
 
@@ -211,6 +227,8 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	task.spawn(playSwing)
 	if SwordSwingEvent then
 		SwordSwingEvent:FireServer()
+	else
+		warn("[SwordClient] swing ignored — SwordSwingEvent not ready yet")
 	end
 end)
 
