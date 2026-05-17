@@ -43,6 +43,14 @@ Config.GAME = {
 	END_DISPLAY_DURATION = 5,
 }
 
+Config.LOOT = {
+	COIN_VALUE          = 10,   -- gold added per coin pickup
+	COIN_COUNT          = 3,    -- coins dropped per skeleton
+	HEALTH_DROP_CHANCE  = 0.4,  -- 40% chance of a health orb
+	HEALTH_RESTORE      = 30,   -- HP restored by health orb
+	DESPAWN_TIME        = 30,   -- seconds before uncollected loot disappears
+}
+
 Config.SKELETON = {
 	AGGRO_RANGE = 40,        -- studs; beyond this the skeleton idles
 	ATTACK_RANGE = 5,        -- studs; within this it swings instead of chasing

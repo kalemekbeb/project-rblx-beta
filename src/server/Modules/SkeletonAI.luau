@@ -6,13 +6,14 @@
 -- since it finds any Humanoid in workspace — no extra wiring needed here.
 -- Public surface: SkeletonAI.init()
 
-local CollectionService = game:GetService("CollectionService")
+local CollectionService  = game:GetService("CollectionService")
 local PathfindingService = game:GetService("PathfindingService")
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players            = game:GetService("Players")
+local ReplicatedStorage  = game:GetService("ReplicatedStorage")
 
-local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Config = require(Shared:WaitForChild("Config"))
+local Shared      = ReplicatedStorage:WaitForChild("Shared")
+local Config      = require(Shared:WaitForChild("Config"))
+local LootManager = require(script.Parent:WaitForChild("LootManager"))
 
 local SKELETON_TAG = "Skeleton"
 
@@ -89,6 +90,7 @@ local function runSkeletonAI(model: Model)
 		if attackTrack then
 			attackTrack:Stop()
 		end
+		LootManager.dropLoot(hrp.Position)
 	end)
 
 	local path = PathfindingService:CreatePath({
