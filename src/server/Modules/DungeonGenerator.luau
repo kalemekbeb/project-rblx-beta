@@ -344,11 +344,6 @@ local function buildRoom(
 
 	CollectionService:AddTag(lightPart, CEILING_LIGHT_TAG)
 
-	-- Two torches in opposite corners — corners always have solid wall backing.
-	local inset = 1.5
-	buildTorch(parent, Vector3.new(centerX - half + inset, TORCH_Y, centerZ - half + inset))
-	buildTorch(parent, Vector3.new(centerX + half - inset, TORCH_Y, centerZ + half - inset))
-
 	return floor
 end
 
@@ -371,47 +366,6 @@ local function buildXCorridor(parent: Instance, startX: number, endX: number, ce
 	buildWall(parent, Vector3.new(centerX, wallY, centerZ + halfWidth + WALL_THICKNESS / 2), Vector3.new(length, WALL_HEIGHT, WALL_THICKNESS))
 	buildWall(parent, Vector3.new(centerX, wallY, centerZ - halfWidth - WALL_THICKNESS / 2), Vector3.new(length, WALL_HEIGHT, WALL_THICKNESS))
 	buildCeiling(parent, centerX, centerZ, length, corridorWidth + WALL_THICKNESS * 2)
-end
-
-local TORCH_Y = FLOOR_LIFT + 4.5  -- wall-mount height
-
--- Stick + fire + warm PointLight mounted at pos. Tagged as a ceiling light so
--- the darkness system dims it as the zone contracts past the room.
--- params: parent, pos
-local function buildTorch(parent: Instance, pos: Vector3)
-	local handle = Instance.new("Part")
-	handle.Size       = Vector3.new(0.2, 1, 0.2)
-	handle.CFrame     = CFrame.new(pos)
-	handle.Anchored   = true
-	handle.CanCollide = false
-	handle.CastShadow = false
-	handle.Material   = Enum.Material.Wood
-	handle.Color      = Color3.fromRGB(85, 55, 25)
-	handle.Parent     = parent
-
-	local fireAnchor = Instance.new("Part")
-	fireAnchor.Size        = Vector3.new(0.1, 0.1, 0.1)
-	fireAnchor.CFrame      = CFrame.new(pos + Vector3.new(0, 0.65, 0))
-	fireAnchor.Anchored    = true
-	fireAnchor.CanCollide  = false
-	fireAnchor.Transparency = 1
-	fireAnchor.CastShadow  = false
-	fireAnchor.Parent      = parent
-
-	local fire = Instance.new("Fire")
-	fire.Size           = 2
-	fire.Heat           = 5
-	fire.Color          = Color3.fromRGB(255, 110, 15)
-	fire.SecondaryColor = Color3.fromRGB(255, 190, 40)
-	fire.Parent         = fireAnchor
-
-	local light = Instance.new("PointLight")
-	light.Range      = 18
-	light.Brightness = 8  -- high enough to survive ColorCorrectionEffect Brightness=-1
-	light.Color      = Color3.fromRGB(255, 140, 50)
-	light.Parent     = fireAnchor
-
-	CollectionService:AddTag(fireAnchor, CEILING_LIGHT_TAG)
 end
 
 -- Build a north-south corridor at a given X centre.
