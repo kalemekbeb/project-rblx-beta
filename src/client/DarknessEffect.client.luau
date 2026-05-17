@@ -104,11 +104,11 @@ zonePointLight.Parent     = zoneLightAnchor
 -- match that system. Originals are saved on first activation and restored in
 -- clearAll(); the server's resetLighting() will also restore on run end.
 
-local DARK_AMBIENT    = Color3.fromRGB(15, 15, 15)
-local DARK_BRIGHTNESS = 0.2
-local DARK_FOG_COLOR  = Color3.fromRGB(10, 0, 20)
+local DARK_AMBIENT    = Color3.fromRGB(0, 0, 0)
+local DARK_BRIGHTNESS = 0
+local DARK_FOG_COLOR  = Color3.fromRGB(0, 0, 0)
 local DARK_FOG_START  = 0
-local DARK_FOG_END    = 80   -- thick fog; the death zone dissolves into darkness
+local DARK_FOG_END    = 18   -- very tight fog — near-total blackout outside the zone
 
 type SavedLighting = {
 	ambient: Color3,
