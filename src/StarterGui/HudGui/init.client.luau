@@ -162,25 +162,6 @@ local needle = makeFrame(needleContainer, "Needle",
 	Color3.fromRGB(220, 60, 60))
 addCorner(needle, 1)
 
--- Camera direction arrow: a separate container that rotates with the camera.
--- The arrow child sits just outside the compass circle at the top and orbits
--- around the edge as the camera turns, showing where you are looking.
-local camArrowContainer = makeFrame(compassBg, "CamArrowContainer",
-	Vector2.new(0.5, 0.5),
-	UDim2.new(0.5, 0, 0.5, 0),
-	UDim2.new(1, 0, 1, 0),
-	Color3.fromRGB(0, 0, 0), 1)
-
-local camArrow = Instance.new("Frame")
-camArrow.Name             = "CamArrow"
-camArrow.AnchorPoint      = Vector2.new(0.5, 1)
-camArrow.Position         = UDim2.new(0.5, 0, 0, -4)  -- 4 px above compass edge
-camArrow.Size             = UDim2.new(0, 10, 0, 10)
-camArrow.BackgroundColor3 = Color3.fromRGB(100, 200, 255)
-camArrow.BorderSizePixel  = 0
-camArrow.Parent           = camArrowContainer
-addCorner(camArrow, 2)
-
 -- Center pin (rendered last so it sits above the needle)
 local pin = makeFrame(compassBg, "Pin", Vector2.new(0.5, 0.5), UDim2.new(0.5, 0, 0.5, 0), UDim2.new(0, 5, 0, 5), C_GOLD)
 addCorner(pin, 3)
@@ -515,9 +496,8 @@ RunService.RenderStepped:Connect(function()
 	local lookFlat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
 	if lookFlat.Magnitude > 0.001 then
 		local yaw = math.atan2(lookFlat.X, -lookFlat.Z)
-		needleContainer.Rotation    = math.deg(yaw)
-		camArrowContainer.Rotation  = math.deg(yaw)
-		playerDot.Rotation          = math.deg(yaw)
+		needleContainer.Rotation = math.deg(yaw)
+		playerDot.Rotation       = math.deg(yaw)
 	end
 
 	-- Minimap dot: use same world→UV mapping as the layout tiles
