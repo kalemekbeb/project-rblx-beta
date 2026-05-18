@@ -15,7 +15,8 @@ local CreateLobby  = Shared:WaitForChild("CreateLobby",  30) :: RemoteFunction
 local JoinLobby    = Shared:WaitForChild("JoinLobby",    30) :: RemoteFunction
 local LeaveLobbyEv = Shared:WaitForChild("LeaveLobby",   30) :: RemoteEvent
 local LobbyListEv  = Shared:WaitForChild("LobbyList",    30) :: RemoteEvent
-local CountdownEv  = Shared:WaitForChild("LobbyCountdown", 60) :: RemoteEvent?
+-- LobbyCountdown is bound asynchronously below so we don't block the kiosk hookup
+-- on a RemoteEvent that may not be created yet (it lives under Shared).
 
 -- ── GUI construction ─────────────────────────────────────────────────────────
 
@@ -315,3 +316,99 @@ CollectionService:GetInstanceAddedSignal("LobbyKiosk"):Connect(function(inst)
 		hookKiosk(inst)
 	end
 end)
+
+-- ── Run results banner ───────────────────────────────────────────────────────
+-- Fired by ResultsHandler on the lobby server when a player arrives carrying
+-- TeleportData from a just-finished dungeon run.
+
+type RunResultPayload = {
+	fromDungeon  : boolean,
+	won          : boolean,
+	winnerUserId : number?,
+	runTimeMs    : number,
+	survivorIds  : { number },
+}
+
+local resultBanner          = Instance.new("Frame")
+resultBanner.Name           = "ResultBanner"
+resultBanner.Size           = UDim2.new(0, 460, 0, 96)
+resultBanner.Position       = UDim2.new(0.5, -230, 0, 40)
+resultBanner.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+resultBanner.BackgroundTransparency = 0.1
+resultBanner.BorderSizePixel = 0
+resultBanner.Visible        = false
+resultBanner.Parent         = player.PlayerGui
+Instance.new("UICorner", resultBanner).CornerRadius = UDim.new(0, 8)
+
+local resultHeader          = Instance.new("TextLabel")
+resultHeader.Size           = UDim2.new(1, -16, 0, 40)
+resultHeader.Position       = UDim2.new(0, 8, 0, 8)
+resultHeader.BackgroundTransparency = 1
+resultHeader.Font           = Enum.Font.GothamBold
+resultHeader.TextScaled     = true
+resultHeader.TextXAlignment = Enum.TextXAlignment.Center
+resultHeader.Text           = ""
+resultHeader.Parent         = resultBanner
+
+local resultDetail          = Instance.new("TextLabel")
+resultDetail.Size           = UDim2.new(1, -16, 0, 36)
+resultDetail.Position       = UDim2.new(0, 8, 0, 52)
+resultDetail.BackgroundTransparency = 1
+resultDetail.Font           = Enum.Font.Gotham
+resultDetail.TextSize       = 16
+resultDetail.TextColor3     = Color3.fromRGB(220, 220, 220)
+resultDetail.TextXAlignment = Enum.TextXAlignment.Center
+resultDetail.Text           = ""
+resultDetail.Parent         = resultBanner
+
+-- Resolve a UserId to a display name. Yields. Falls back to "Player <id>" on failure.
+local function resolveName(userId: number): string
+	if userId == player.UserId then
+		return "You"
+	end
+	local ok, name = pcall(function()
+		return Players:GetNameFromUserIdAsync(userId)
+	end)
+	if ok and type(name) == "string" then
+		return name
+	end
+	return "Player " .. userId
+end
+
+local bannerToken = 0  -- guards auto-hide against rapid re-fires
+
+local function showResult(payload: RunResultPayload)
+	local seconds = payload.runTimeMs / 1000
+	if payload.won then
+		resultBanner.BackgroundColor3 = Color3.fromRGB(30, 60, 30)
+		resultHeader.TextColor3       = Color3.fromRGB(120, 230, 130)
+		resultHeader.Text             = "VICTORY"
+		local winnerName              = payload.winnerUserId
+			and resolveName(payload.winnerUserId)
+			or  "Someone"
+		resultDetail.Text             = string.format("%s reached the exit in %.2fs", winnerName, seconds)
+	else
+		resultBanner.BackgroundColor3 = Color3.fromRGB(70, 25, 25)
+		resultHeader.TextColor3       = Color3.fromRGB(240, 110, 110)
+		resultHeader.Text             = "WIPE"
+		resultDetail.Text             = string.format("Run lasted %.2fs", seconds)
+	end
+	resultBanner.Visible = true
+
+	bannerToken += 1
+	local myToken = bannerToken
+	task.delay(8, function()
+		if bannerToken == myToken then
+			resultBanner.Visible = false
+		end
+	end)
+end
+
+local RunResultEv = Shared:WaitForChild("RunResult", 30) :: RemoteEvent?
+if RunResultEv then
+	RunResultEv.OnClientEvent:Connect(function(payload: RunResultPayload)
+		if type(payload) == "table" and payload.fromDungeon then
+			showResult(payload)
+		end
+	end)
+end

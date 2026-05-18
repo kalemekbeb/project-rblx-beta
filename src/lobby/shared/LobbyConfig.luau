@@ -5,9 +5,8 @@
 
 local LobbyConfig = {}
 
--- TODO: fill in after publishing both places.
-LobbyConfig.DUNGEON_PLACE_ID      = 102271647706537
-LobbyConfig.LOBBY_PLACE_ID        = 107330331389526
+LobbyConfig.DUNGEON_PLACE_ID      = 107330331389526
+LobbyConfig.LOBBY_PLACE_ID        = 102271647706537
 
 LobbyConfig.MAX_LOBBY_SIZE        = 2   -- max players per lobby
 LobbyConfig.LOBBY_START_COUNTDOWN = 5   -- seconds after full before teleport

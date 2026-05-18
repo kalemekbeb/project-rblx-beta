@@ -22,6 +22,14 @@
     },
 
     "StarterPlayer": {
+      "$properties": {
+        "CameraMode": "Classic",
+        "CameraMaxZoomDistance": 128,
+        "CameraMinZoomDistance": 5,
+        "DevComputerCameraMovementMode": "Classic",
+        "DevComputerMovementMode": "KeyboardMouse",
+        "EnableMouseLockOption": true
+      },
       "StarterPlayerScripts": {
         "LobbyClient": {
           "$path": "src/lobby/client"

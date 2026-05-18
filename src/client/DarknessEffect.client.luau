@@ -252,8 +252,10 @@ task.spawn(function()
 			end)
 		end
 
-		-- Dark global lighting on first activation; warm light tracks zone centre.
-		applyDangerLighting()
+		-- Keep the dungeon's baseline lighting (set by DungeonGenerator.setDungeonLighting):
+		-- torches remain visibly lit until the zone passes them and the torch-despawn
+		-- loop below destroys them. The warm zone-following PointLight still tracks
+		-- the safe-zone centre so it feels distinct from the dark beyond.
 		zoneLightAnchor.CFrame = CFrame.new(center.X, ZONE_LIGHT_Y, center.Z)
 		zonePointLight.Range   = radius
 

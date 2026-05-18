@@ -27,9 +27,23 @@ local Workspace         = game:GetService("Workspace")
 local Shared  = ReplicatedStorage:WaitForChild("Shared")
 local Config  = require(Shared:WaitForChild("Config"))
 
-local statsStore    = DataStoreService:GetDataStore("DungeonSprintStats_v1")
-local bestTimesODS  = DataStoreService:GetOrderedDataStore("BestTimes_v1")
-local totalRunsODS  = DataStoreService:GetOrderedDataStore("TotalRuns_v1")
+-- DataStore handles are optional: in Studio without API services they throw at
+-- construction, which would kill the entire module. Guard so the run loop still
+-- works for offline testing; saveRunStats no-ops when these are nil.
+local statsStore: DataStore? = nil
+local bestTimesODS: OrderedDataStore? = nil
+local totalRunsODS: OrderedDataStore? = nil
+do
+	local ok1, s = pcall(function() return DataStoreService:GetDataStore("DungeonSprintStats_v1") end)
+	if ok1 then statsStore = s end
+	local ok2, b = pcall(function() return DataStoreService:GetOrderedDataStore("BestTimes_v1") end)
+	if ok2 then bestTimesODS = b end
+	local ok3, t = pcall(function() return DataStoreService:GetOrderedDataStore("TotalRuns_v1") end)
+	if ok3 then totalRunsODS = t end
+	if not (statsStore and bestTimesODS and totalRunsODS) then
+		warn("[GameManager] DataStores unavailable — stats persistence disabled this session.")
+	end
+end
 
 local WIN_HATCH_TAG = "WinHatch"
 local WIN_GRATE_TAG = "WinGrate"
@@ -428,7 +442,11 @@ end
 
 -- Write run stats to DataStore for every connected player.
 -- Called async via task.spawn so it never blocks the state machine.
+-- No-ops if DataStore handles weren't available at module load (Studio without API).
 local function saveRunStats(result: RunResult)
+	if not (statsStore and bestTimesODS and totalRunsODS) then
+		return
+	end
 	local runMs = math.floor(result.runTime * 1000)
 
 	for _, player in ipairs(Players:GetPlayers()) do
@@ -437,7 +455,7 @@ local function saveRunStats(result: RunResult)
 
 		pcall(function()
 			-- Merge into existing record.
-			statsStore:UpdateAsync(key, function(old)
+			(statsStore :: DataStore):UpdateAsync(key, function(old)
 				local data = (type(old) == "table") and old or { totalRuns = 0, totalKills = 0 }
 				data.totalRuns = (data.totalRuns or 0) + 1
 
@@ -451,18 +469,18 @@ local function saveRunStats(result: RunResult)
 		end)
 
 		pcall(function()
-			totalRunsODS:SetAsync(tostring(userId),
+			(totalRunsODS :: OrderedDataStore):SetAsync(tostring(userId),
 				(function()
-					local ok, v = pcall(function() return totalRunsODS:GetAsync(tostring(userId)) end)
+					local ok, v = pcall(function() return (totalRunsODS :: OrderedDataStore):GetAsync(tostring(userId)) end)
 					return (ok and type(v) == "number" and v or 0) + 1
 				end)())
 		end)
 
 		if result.won and result.winner == player then
 			pcall(function()
-				local ok, cur = pcall(function() return bestTimesODS:GetAsync(tostring(userId)) end)
+				local ok, cur = pcall(function() return (bestTimesODS :: OrderedDataStore):GetAsync(tostring(userId)) end)
 				if not ok or cur == nil or runMs < cur then
-					bestTimesODS:SetAsync(tostring(userId), runMs)
+					(bestTimesODS :: OrderedDataStore):SetAsync(tostring(userId), runMs)
 				end
 			end)
 		end
@@ -507,14 +525,28 @@ end
 -- Tear down whatever Phase 4/5 deposited into Workspace, then either teleport
 -- players back to the lobby place (if PLACE_IDS.LOBBY is set) or respawn them
 -- in-place as a fallback for local testing.
-local function cleanupRun()
+-- TeleportData carries the just-finished run's result so the lobby can show a
+-- results banner without waiting for the DataStore round-trip.
+local function cleanupRun(result: RunResult)
 	cleanupDungeon()
 
 	Players.CharacterAutoLoads = true
 
 	local connected = Players:GetPlayers()
 	if Config.PLACE_IDS.LOBBY ~= 0 and #connected > 0 then
+		local survivorIds: { number } = {}
+		for player in pairs(livingPlayers) do
+			table.insert(survivorIds, player.UserId)
+		end
+
 		local opts = Instance.new("TeleportOptions")
+		opts:SetTeleportData({
+			fromDungeon  = true,
+			won          = result.won,
+			winnerUserId = result.winner and result.winner.UserId or nil,
+			runTimeMs    = math.floor(result.runTime * 1000),
+			survivorIds  = survivorIds,
+		})
 		pcall(function()
 			TeleportService:TeleportAsync(Config.PLACE_IDS.LOBBY, connected, opts)
 		end)
@@ -560,7 +592,7 @@ local function gameLoop()
 		setState(STATE.ENDED)
 		announceResult(result)
 		task.wait(Config.GAME.END_DISPLAY_DURATION)
-		cleanupRun()
+		cleanupRun(result)
 	end
 end
 

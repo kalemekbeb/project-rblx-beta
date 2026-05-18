@@ -224,4 +224,37 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	end)
 end)
 
+-- ── Crosshair ─────────────────────────────────────────────────────────────────
+-- Hide the default cursor and draw a small dot at screen centre. First-person
+-- camera keeps the cursor locked centrally, so the dot is always over the
+-- player's aim point.
+
+UserInputService.MouseIconEnabled = false
+
+local crosshairGui          = Instance.new("ScreenGui")
+crosshairGui.Name           = "Crosshair"
+crosshairGui.ResetOnSpawn   = false
+crosshairGui.IgnoreGuiInset = true
+crosshairGui.DisplayOrder   = 50
+crosshairGui.Parent         = player:WaitForChild("PlayerGui")
+
+local dot                   = Instance.new("Frame")
+dot.Name                    = "Dot"
+dot.AnchorPoint             = Vector2.new(0.5, 0.5)
+dot.Position                = UDim2.fromScale(0.5, 0.5)
+dot.Size                    = UDim2.fromOffset(6, 6)
+dot.BackgroundColor3        = Color3.fromRGB(255, 255, 255)
+dot.BorderSizePixel         = 0
+dot.Parent                  = crosshairGui
+
+local dotCorner             = Instance.new("UICorner")
+dotCorner.CornerRadius      = UDim.new(1, 0)  -- fully round
+dotCorner.Parent            = dot
+
+local dotStroke             = Instance.new("UIStroke")
+dotStroke.Color             = Color3.fromRGB(0, 0, 0)
+dotStroke.Thickness         = 1
+dotStroke.Transparency      = 0.4
+dotStroke.Parent            = dot
+
 print("[SwordClient] setup complete")

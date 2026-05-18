@@ -17,10 +17,26 @@ local LobbyShared  = ReplicatedStorage:WaitForChild("LobbyShared")
 local LobbyConfig  = require(LobbyShared:WaitForChild("LobbyConfig"))
 local Shared       = ReplicatedStorage:WaitForChild("Shared")
 
-local statsStore   = DataStoreService:GetDataStore(LobbyConfig.STATS_STORE_NAME)
-local bestTimesODS = DataStoreService:GetOrderedDataStore(LobbyConfig.BEST_TIMES_ODS)
-local totalRunsODS = DataStoreService:GetOrderedDataStore(LobbyConfig.TOTAL_RUNS_ODS)
-local totalKillsODS= DataStoreService:GetOrderedDataStore(LobbyConfig.TOTAL_KILLS_ODS)
+-- DataStore handles are optional: in Studio without API services they throw at
+-- construction, which would kill the entire script. Guard so leaderboard calls
+-- gracefully return empty when offline.
+local statsStore: DataStore? = nil
+local bestTimesODS: OrderedDataStore? = nil
+local totalRunsODS: OrderedDataStore? = nil
+local totalKillsODS: OrderedDataStore? = nil
+do
+	local ok1, s = pcall(function() return DataStoreService:GetDataStore(LobbyConfig.STATS_STORE_NAME) end)
+	if ok1 then statsStore = s end
+	local ok2, b = pcall(function() return DataStoreService:GetOrderedDataStore(LobbyConfig.BEST_TIMES_ODS) end)
+	if ok2 then bestTimesODS = b end
+	local ok3, r = pcall(function() return DataStoreService:GetOrderedDataStore(LobbyConfig.TOTAL_RUNS_ODS) end)
+	if ok3 then totalRunsODS = r end
+	local ok4, k = pcall(function() return DataStoreService:GetOrderedDataStore(LobbyConfig.TOTAL_KILLS_ODS) end)
+	if ok4 then totalKillsODS = k end
+	if not statsStore then
+		warn("[StatsManager] DataStores unavailable — stats and leaderboards disabled this session.")
+	end
+end
 
 export type PlayerStats = {
 	bestTime   : number?,
@@ -48,9 +64,13 @@ local function defaultStats(): PlayerStats
 end
 
 local function loadStats(player: Player)
+	if not statsStore then
+		cache[player.UserId] = defaultStats()
+		return
+	end
 	local key = "pstats_" .. player.UserId
 	local ok, data = pcall(function()
-		return statsStore:GetAsync(key)
+		return (statsStore :: DataStore):GetAsync(key)
 	end)
 	if ok and type(data) == "table" then
 		cache[player.UserId] = {
@@ -64,7 +84,7 @@ local function loadStats(player: Player)
 end
 
 local function buildLeaderboard(category: string): { LeaderboardEntry }
-	local ods: OrderedDataStore
+	local ods: OrderedDataStore?
 	local ascending: boolean
 	if category == "bestTime" then
 		ods = bestTimesODS
@@ -76,6 +96,9 @@ local function buildLeaderboard(category: string): { LeaderboardEntry }
 		ods = totalKillsODS
 		ascending = false
 	else
+		return {}
+	end
+	if not ods then
 		return {}
 	end
 

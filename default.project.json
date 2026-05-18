@@ -23,6 +23,13 @@
     },
 
     "StarterPlayer": {
+      "$properties": {
+        "CameraMode": "LockFirstPerson",
+        "CameraMaxZoomDistance": 0.5,
+        "CameraMinZoomDistance": 0.5,
+        "DevComputerCameraMovementMode": "Classic",
+        "DevComputerMovementMode": "KeyboardMouse"
+      },
       "StarterPlayerScripts": {
         "Client": {
           "$path": "src/client"

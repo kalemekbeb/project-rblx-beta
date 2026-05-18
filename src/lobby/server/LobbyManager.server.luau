@@ -50,6 +50,12 @@ local LobbyList: RemoteEvent = Instance.new("RemoteEvent")
 LobbyList.Name   = "LobbyList"
 LobbyList.Parent = Shared
 
+-- Persistent countdown event created at module load so clients can WaitForChild
+-- for it without blocking the full 60s timeout before any lobby ever fills.
+local CountdownEvent: RemoteEvent = Instance.new("RemoteEvent")
+CountdownEvent.Name   = "LobbyCountdown"
+CountdownEvent.Parent = Shared
+
 -- ── Helpers ──────────────────────────────────────────────────────────────────
 
 -- Serialise lobbies to a plain table safe to send over RemoteEvent.
@@ -100,11 +106,9 @@ local function startGame(lobby: Lobby)
 	lobby.countdown = true
 
 	local id = lobby.id
-	-- Countdown broadcast to players in the lobby.
-	local CountdownEvent: RemoteEvent = Instance.new("RemoteEvent")
-	CountdownEvent.Name   = "LobbyCountdown"
-	CountdownEvent.Parent = Shared
-
+	-- Use the persistent module-scope CountdownEvent so clients hooked at script
+	-- load time receive every tick. Recreating per-game caused a 60s WaitForChild
+	-- block on the client and a race where the connection was made to a stale event.
 	for i = LobbyConfig.LOBBY_START_COUNTDOWN, 1, -1 do
 		for _, p in ipairs(lobby.players) do
 			CountdownEvent:FireClient(p, i)
@@ -118,21 +122,42 @@ local function startGame(lobby: Lobby)
 	end
 	lobbies[id] = nil
 	broadcast()
-	CountdownEvent:Destroy()
 
 	if LobbyConfig.DUNGEON_PLACE_ID == 0 then
 		warn("[LobbyManager] DUNGEON_PLACE_ID not set — cannot teleport. Set it in LobbyConfig.")
 		return
 	end
 
+	-- Reserve a private dungeon instance so this party doesn't get mixed with strangers.
+	-- ReserveServer yields and may fail under Roblox outages; pcall keeps the loop healthy.
+	local reserveOk, accessCode, privateServerId = pcall(function()
+		return TeleportService:ReserveServer(LobbyConfig.DUNGEON_PLACE_ID)
+	end)
+	if not reserveOk or type(accessCode) ~= "string" then
+		warn("[LobbyManager] ReserveServer failed:", accessCode)
+		return
+	end
+
 	local opts = Instance.new("TeleportOptions")
-	opts:SetTeleportData({ maxPlayers = lobby.maxPlayers })
+	opts.ReservedServerAccessCode = accessCode
+	opts:SetTeleportData({
+		fromLobby   = true,
+		lobbyId     = id,
+		maxPlayers  = lobby.maxPlayers,
+		partyUserIds = (function()
+			local ids = {}
+			for _, p in ipairs(lobby.players) do
+				table.insert(ids, p.UserId)
+			end
+			return ids
+		end)(),
+	})
 
 	local ok, err = pcall(function()
 		TeleportService:TeleportAsync(LobbyConfig.DUNGEON_PLACE_ID, lobby.players, opts)
 	end)
 	if not ok then
-		warn("[LobbyManager] TeleportAsync failed:", err)
+		warn("[LobbyManager] TeleportAsync failed:", err, "privateServerId=", privateServerId)
 	end
 end
 

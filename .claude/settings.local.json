@@ -20,7 +20,13 @@
       "WebFetch(domain:tollbit.robloxforum.com)",
       "WebFetch(domain:www.youtube.com)",
       "Bash(git *)",
-      "PowerShell(Get-ChildItem -Path \"C:\\\\Users\\\\Kalef\\\\OneDrive\\\\Desktop\\\\personal projects\\\\project-rblx-beta\\\\assets\" -Recurse -Force | ForEach-Object { $_.FullName })"
+      "PowerShell(Get-ChildItem -Path \"C:\\\\Users\\\\Kalef\\\\OneDrive\\\\Desktop\\\\personal projects\\\\project-rblx-beta\\\\assets\" -Recurse -Force | ForEach-Object { $_.FullName })",
+      "Bash(Remove-Item *)",
+      "Bash(where rojo *)",
+      "Bash(rojo --version)",
+      "Bash(rojo build *)",
+      "Bash(where selene *)",
+      "Bash(rojo serve *)"
     ]
   }
 }

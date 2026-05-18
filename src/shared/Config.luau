@@ -51,10 +51,9 @@ Config.LOOT = {
 	DESPAWN_TIME        = 30,   -- seconds before uncollected loot disappears
 }
 
--- TODO: fill in your real Place IDs after publishing both places.
 Config.PLACE_IDS = {
-	LOBBY   = 107330331389526,
-	DUNGEON = 102271647706537,
+	LOBBY   = 102271647706537,
+	DUNGEON = 107330331389526,
 }
 
 Config.SKELETON = {
