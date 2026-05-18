@@ -30,11 +30,6 @@ end)
 -- All parts are Anchored, parented to the camera, and invisible to other clients.
 -- CFrames are set directly every RenderStepped; no physics or Motor6D needed.
 
-local SKIN_COLOR   = Color3.fromRGB(205, 155, 115)
-local HANDLE_COLOR = Color3.fromRGB(100, 55, 20)
-local GUARD_COLOR  = Color3.fromRGB(80, 80, 80)
-local BLADE_COLOR  = Color3.fromRGB(180, 185, 190)
-
 local function vmPart(size: Vector3, color: Color3): Part
 	local p      = Instance.new("Part")
 	p.Size       = size
@@ -57,13 +52,14 @@ workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 	end
 end)
 
-local rightHand = vmPart(Vector3.new(0.32, 0.32, 0.32), SKIN_COLOR)
-local leftHand  = vmPart(Vector3.new(0.32, 0.32, 0.32), SKIN_COLOR)
-local vmHandle  = vmPart(Vector3.new(0.22, 0.70, 0.22), HANDLE_COLOR)
-local vmGuard   = vmPart(Vector3.new(0.70, 0.12, 0.15), GUARD_COLOR)
-local vmBlade   = vmPart(Vector3.new(0.12, 3.00, 0.12), BLADE_COLOR)
+local vmSword = vmPart(Vector3.new(0.15, 0.15, 0.15), Color3.new(1, 1, 1))
+local vmSwordMesh = Instance.new("SpecialMesh")
+vmSwordMesh.MeshType = Enum.MeshType.FileMesh
+vmSwordMesh.MeshId   = "rbxassetid://85189930607665"
+vmSwordMesh.Scale    = Vector3.new(0.1, 0.1, 0.1)
+vmSwordMesh.Parent   = vmSword
 
-local vmParts = { rightHand, leftHand, vmHandle, vmGuard, vmBlade }
+local vmParts = { vmSword }
 
 local function setVisible(on: boolean)
 	local t = on and 0 or 1
@@ -80,12 +76,7 @@ end
 local SHOULDER_OFFSET = CFrame.new(0.85, -0.35, -1.0)
 local BASE_TILT       = math.rad(30)
 
-local HANDLE_LOCAL = CFrame.new(0.05, -1.40, 0)
-local GUARD_LOCAL  = CFrame.new(0.05, -0.99, 0) * CFrame.Angles(0, 0, math.rad(90))
-local BLADE_LOCAL  = CFrame.new(0.05,  0.57, 0)
-
--- Left hand sits just below the right hand on the handle (toward the pommel).
-local LEFT_HAND_OFFSET = CFrame.new(0, -0.30, 0)
+local SWORD_LOCAL = CFrame.new(0.05, 0.20, 0) * CFrame.Angles(0, math.rad(90), 0)
 
 -- ── Swing state ──────────────────────────────────────────────────────────────
 -- pitchDelta: forward tilt offset from BASE_TILT (positive = blade sweeps down)
@@ -96,11 +87,7 @@ local rollDelta  = 0
 
 RunService.RenderStepped:Connect(function()
 	local shoulder = workspace.CurrentCamera.CFrame * SHOULDER_OFFSET * CFrame.Angles(BASE_TILT + pitchDelta, 0, rollDelta)
-	rightHand.CFrame = shoulder * HANDLE_LOCAL
-	leftHand.CFrame  = shoulder * HANDLE_LOCAL * LEFT_HAND_OFFSET
-	vmHandle.CFrame  = shoulder * HANDLE_LOCAL
-	vmGuard.CFrame   = shoulder * GUARD_LOCAL
-	vmBlade.CFrame   = shoulder * BLADE_LOCAL
+	vmSword.CFrame = shoulder * SWORD_LOCAL
 end)
 
 -- ── Procedural swing animation ───────────────────────────────────────────────

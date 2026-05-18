@@ -1,8 +1,8 @@
 --!strict
 -- SwordGiver.server.luau
 -- Builds a sword Tool and gives it to every player on each spawn.
--- Visual: handle (grip) + blade welded together. Three invisible HitSegment
--- parts are welded along the blade and tagged for SwordHitbox raycasts.
+-- Visual: Sword.fbx mesh (rbxassetid://85189930607665) on an invisible Handle.
+-- Three invisible HitSegment parts are welded along the blade and tagged for SwordHitbox raycasts.
 -- The sword is re-given on CharacterAdded so respawns always start armed.
 
 local CollectionService = game:GetService("CollectionService")
@@ -24,43 +24,20 @@ local function createSword(): Tool
 	tool.GripRight   = Vector3.new(1, 0, 0)
 	tool.GripUp      = Vector3.new(0, 0, -1)
 
-	-- Grip (the part Roblox welds to the player's hand).
+	-- Grip (invisible — visual comes from the SpecialMesh below).
 	local handle = Instance.new("Part")
 	handle.Name = "Handle"
 	handle.Size = Vector3.new(0.3, 0.3, 1)
-	handle.BrickColor = BrickColor.new("Reddish brown")
+	handle.Transparency = 1
+	handle.CanCollide = false
 	handle.Material = Enum.Material.SmoothPlastic
 	handle.Parent = tool
 
-	-- Cross-guard between grip and blade.
-	local guard = Instance.new("Part")
-	guard.Name = "Guard"
-	guard.Size = Vector3.new(1, 0.15, 0.2)
-	guard.BrickColor = BrickColor.new("Dark grey")
-	guard.Material = Enum.Material.SmoothPlastic
-	guard.CanCollide = false
-	guard.Parent = tool
-
-	local guardWeld = Instance.new("Weld")
-	guardWeld.Part0 = handle
-	guardWeld.Part1 = guard
-	guardWeld.C0 = CFrame.new(0, 0, -0.7)
-	guardWeld.Parent = handle
-
-	-- Blade extending forward from the grip (4 studs; near end starts just past the guard at Z=-0.8).
-	local blade = Instance.new("Part")
-	blade.Name = "Blade"
-	blade.Size = Vector3.new(0.15, 0.15, 4)
-	blade.BrickColor = BrickColor.new("Medium stone grey")
-	blade.Material = Enum.Material.SmoothPlastic
-	blade.CanCollide = false
-	blade.Parent = tool
-
-	local bladeWeld = Instance.new("Weld")
-	bladeWeld.Part0 = handle
-	bladeWeld.Part1 = blade
-	bladeWeld.C0 = CFrame.new(0, 0, -2.8)   -- centre of 4-stud blade (near end at Z=-0.8, tip at Z=-4.8)
-	bladeWeld.Parent = handle
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.FileMesh
+	mesh.MeshId   = "rbxassetid://85189930607665"
+	mesh.Scale    = Vector3.new(0.1, 0.1, 0.1)
+	mesh.Parent   = handle
 
 	-- Three invisible hit-segment Parts welded along the blade length.
 	-- base → mid → tip from handle outward, evenly spaced across 4 studs (centres of thirds).
