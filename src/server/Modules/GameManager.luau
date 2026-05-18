@@ -18,12 +18,18 @@
 -- module requires that no-op when those modules don't exist yet.
 
 local CollectionService = game:GetService("CollectionService")
-local Players = game:GetService("Players")
+local DataStoreService  = game:GetService("DataStoreService")
+local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Workspace = game:GetService("Workspace")
+local TeleportService   = game:GetService("TeleportService")
+local Workspace         = game:GetService("Workspace")
 
-local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Config = require(Shared:WaitForChild("Config"))
+local Shared  = ReplicatedStorage:WaitForChild("Shared")
+local Config  = require(Shared:WaitForChild("Config"))
+
+local statsStore    = DataStoreService:GetDataStore("DungeonSprintStats_v1")
+local bestTimesODS  = DataStoreService:GetOrderedDataStore("BestTimes_v1")
+local totalRunsODS  = DataStoreService:GetOrderedDataStore("TotalRuns_v1")
 
 local WIN_HATCH_TAG = "WinHatch"
 local WIN_GRATE_TAG = "WinGrate"
@@ -417,6 +423,53 @@ local function doRun(): RunResult
 end
 
 --==========================================================
+-- Stats persistence
+--==========================================================
+
+-- Write run stats to DataStore for every connected player.
+-- Called async via task.spawn so it never blocks the state machine.
+local function saveRunStats(result: RunResult)
+	local runMs = math.floor(result.runTime * 1000)
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		local userId = player.UserId
+		local key    = "pstats_" .. userId
+
+		pcall(function()
+			-- Merge into existing record.
+			statsStore:UpdateAsync(key, function(old)
+				local data = (type(old) == "table") and old or { totalRuns = 0, totalKills = 0 }
+				data.totalRuns = (data.totalRuns or 0) + 1
+
+				if result.won and result.winner == player then
+					if data.bestTime == nil or runMs < data.bestTime then
+						data.bestTime = runMs
+					end
+				end
+				return data
+			end)
+		end)
+
+		pcall(function()
+			totalRunsODS:SetAsync(tostring(userId),
+				(function()
+					local ok, v = pcall(function() return totalRunsODS:GetAsync(tostring(userId)) end)
+					return (ok and type(v) == "number" and v or 0) + 1
+				end)())
+		end)
+
+		if result.won and result.winner == player then
+			pcall(function()
+				local ok, cur = pcall(function() return bestTimesODS:GetAsync(tostring(userId)) end)
+				if not ok or cur == nil or runMs < cur then
+					bestTimesODS:SetAsync(tostring(userId), runMs)
+				end
+			end)
+		end
+	end
+end
+
+--==========================================================
 -- ENDED
 --==========================================================
 
@@ -443,32 +496,44 @@ local function announceResult(result: RunResult)
 			bestTime = bestTime,
 		})
 	end
+
+	task.spawn(saveRunStats, result)
 end
 
 --==========================================================
 -- CLEANUP
 --==========================================================
 
--- Tear down whatever Phase 4/5 deposited into Workspace, then respawn all players in
--- the lobby. Re-enables CharacterAutoLoads so future joins spawn normally.
+-- Tear down whatever Phase 4/5 deposited into Workspace, then either teleport
+-- players back to the lobby place (if PLACE_IDS.LOBBY is set) or respawn them
+-- in-place as a fallback for local testing.
 local function cleanupRun()
 	cleanupDungeon()
 
 	Players.CharacterAutoLoads = true
 
-	local lobbyCFrame = getLobbyCFrame()
-	for _, player in ipairs(Players:GetPlayers()) do
-		local char = player.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if not char or not hum or hum.Health <= 0 then
-			player:LoadCharacter()
-		else
-			char:PivotTo(lobbyCFrame)
+	local connected = Players:GetPlayers()
+	if Config.PLACE_IDS.LOBBY ~= 0 and #connected > 0 then
+		local opts = Instance.new("TeleportOptions")
+		pcall(function()
+			TeleportService:TeleportAsync(Config.PLACE_IDS.LOBBY, connected, opts)
+		end)
+	else
+		-- Fallback: respawn in place (local Studio testing without real place IDs).
+		local lobbyCFrame = getLobbyCFrame()
+		for _, player in ipairs(connected) do
+			local char = player.Character
+			local hum  = char and char:FindFirstChildOfClass("Humanoid")
+			if not char or not hum or hum.Health <= 0 then
+				player:LoadCharacter()
+			else
+				char:PivotTo(lobbyCFrame)
+			end
 		end
 	end
 
-	runStartTime = nil
-	winnerPlayer = nil
+	runStartTime  = nil
+	winnerPlayer  = nil
 	livingPlayers = {}
 end
 

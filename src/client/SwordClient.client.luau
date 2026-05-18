@@ -53,6 +53,8 @@ workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 end)
 
 local vmSword = vmPart(Vector3.new(0.15, 0.15, 0.15), Color3.new(1, 1, 1))
+vmSword.Material    = Enum.Material.Neon
+vmSword.Reflectance = 0
 local vmSwordMesh = Instance.new("SpecialMesh")
 vmSwordMesh.MeshType = Enum.MeshType.FileMesh
 vmSwordMesh.MeshId   = "rbxassetid://85189930607665"
@@ -76,7 +78,7 @@ end
 local SHOULDER_OFFSET = CFrame.new(0.85, -0.35, -1.0)
 local BASE_TILT       = math.rad(30)
 
-local SWORD_LOCAL = CFrame.new(0.05, 0.20, 0) * CFrame.Angles(0, math.rad(90), 0)
+local SWORD_LOCAL = CFrame.new(0.05, 0.20, -1.5) * CFrame.Angles(math.rad(-20), math.rad(90), 0)
 
 -- ── Swing state ──────────────────────────────────────────────────────────────
 -- pitchDelta: forward tilt offset from BASE_TILT (positive = blade sweeps down)

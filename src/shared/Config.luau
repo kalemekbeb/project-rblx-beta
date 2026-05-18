@@ -51,6 +51,12 @@ Config.LOOT = {
 	DESPAWN_TIME        = 30,   -- seconds before uncollected loot disappears
 }
 
+-- TODO: fill in your real Place IDs after publishing both places.
+Config.PLACE_IDS = {
+	LOBBY   = 107330331389526,
+	DUNGEON = 102271647706537,
+}
+
 Config.SKELETON = {
 	AGGRO_RANGE = 40,        -- studs; beyond this the skeleton idles
 	ATTACK_RANGE = 5,        -- studs; within this it swings instead of chasing
