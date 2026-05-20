@@ -277,6 +277,19 @@ task.spawn(function()
 	end)
 end)
 
+-- Surfaces server-side teleport failures (ReserveServer 403, TeleportAsync error)
+-- so the player sees a reason instead of the panel sitting silently after countdown.
+task.spawn(function()
+	local ev = Shared:WaitForChild("TeleportFailed", 60) :: RemoteEvent?
+	if not ev then return end
+	ev.OnClientEvent:Connect(function(reason: string)
+		countLabel.Visible = false
+		screenGui.Enabled  = true
+		statusLabel.Text   = tostring(reason)
+		statusLabel.TextColor3 = Color3.fromRGB(240, 110, 110)
+	end)
+end)
+
 -- ── Create button handler ────────────────────────────────────────────────────
 
 createBtn.MouseButton1Click:Connect(function()

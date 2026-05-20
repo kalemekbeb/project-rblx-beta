@@ -56,6 +56,12 @@ local CountdownEvent: RemoteEvent = Instance.new("RemoteEvent")
 CountdownEvent.Name   = "LobbyCountdown"
 CountdownEvent.Parent = Shared
 
+-- Fired to each affected client when a teleport attempt fails so the UI can
+-- surface the reason instead of leaving the player staring at the lobby panel.
+local TeleportFailedEvent: RemoteEvent = Instance.new("RemoteEvent")
+TeleportFailedEvent.Name   = "TeleportFailed"
+TeleportFailedEvent.Parent = Shared
+
 -- ── Helpers ──────────────────────────────────────────────────────────────────
 
 -- Serialise lobbies to a plain table safe to send over RemoteEvent.
@@ -100,12 +106,28 @@ local function removeFromLobby(player: Player)
 	end
 end
 
+-- Notify every player in a lobby that their teleport failed, with a human-readable reason.
+-- Lets LobbyUI surface the error instead of leaving the panel silent.
+local function notifyTeleportFailed(players: { Player }, reason: string)
+	for _, p in ipairs(players) do
+		if p.Parent then
+			TeleportFailedEvent:FireClient(p, reason)
+		end
+	end
+end
+
 -- Teleport everyone in a lobby to the dungeon place, then destroy the lobby.
+-- Tries ReserveServer first (private party server); falls back to plain TeleportAsync
+-- (public server) if reservation 403s — this is common when the dungeon PlaceId
+-- exists in the same experience but has no published content yet.
 local function startGame(lobby: Lobby)
 	if lobby.countdown then return end
 	lobby.countdown = true
 
-	local id = lobby.id
+	local id          = lobby.id
+	local placeId     = LobbyConfig.DUNGEON_PLACE_ID
+	local partyCopy   = table.clone(lobby.players)  -- snapshot in case lobby state mutates
+
 	-- Use the persistent module-scope CountdownEvent so clients hooked at script
 	-- load time receive every tick. Recreating per-game caused a 60s WaitForChild
 	-- block on the client and a race where the connection was made to a stale event.
@@ -116,30 +138,14 @@ local function startGame(lobby: Lobby)
 		task.wait(1)
 	end
 
-	-- Remove from active lobbies before teleport.
-	for _, p in ipairs(lobby.players) do
-		playerLobby[p] = nil
-	end
-	lobbies[id] = nil
-	broadcast()
-
-	if LobbyConfig.DUNGEON_PLACE_ID == 0 then
+	if placeId == 0 then
 		warn("[LobbyManager] DUNGEON_PLACE_ID not set — cannot teleport. Set it in LobbyConfig.")
-		return
-	end
-
-	-- Reserve a private dungeon instance so this party doesn't get mixed with strangers.
-	-- ReserveServer yields and may fail under Roblox outages; pcall keeps the loop healthy.
-	local reserveOk, accessCode, privateServerId = pcall(function()
-		return TeleportService:ReserveServer(LobbyConfig.DUNGEON_PLACE_ID)
-	end)
-	if not reserveOk or type(accessCode) ~= "string" then
-		warn("[LobbyManager] ReserveServer failed:", accessCode)
+		notifyTeleportFailed(partyCopy, "Dungeon place not configured.")
+		lobby.countdown = false
 		return
 	end
 
 	local opts = Instance.new("TeleportOptions")
-	opts.ReservedServerAccessCode = accessCode
 	opts:SetTeleportData({
 		fromLobby   = true,
 		lobbyId     = id,
@@ -153,12 +159,44 @@ local function startGame(lobby: Lobby)
 		end)(),
 	})
 
-	local ok, err = pcall(function()
-		TeleportService:TeleportAsync(LobbyConfig.DUNGEON_PLACE_ID, lobby.players, opts)
+	-- Try to reserve a private dungeon instance first so this party isn't mixed
+	-- with strangers. If reservation fails (e.g. 403 because place is empty or
+	-- the universe link is missing), fall back to a public teleport so playtesting
+	-- isn't blocked. The warning includes the placeId so the failure is self-diagnosing.
+	local reserveOk, accessCode, privateServerId = pcall(function()
+		return TeleportService:ReserveServer(placeId)
 	end)
-	if not ok then
-		warn("[LobbyManager] TeleportAsync failed:", err, "privateServerId=", privateServerId)
+	if reserveOk and type(accessCode) == "string" then
+		opts.ReservedServerAccessCode = accessCode
+	else
+		warn(string.format(
+			"[LobbyManager] ReserveServer failed for placeId=%d: %s — falling back to public teleport.",
+			placeId, tostring(accessCode)
+		))
 	end
+
+	local teleportOk, err = pcall(function()
+		TeleportService:TeleportAsync(placeId, lobby.players, opts)
+	end)
+
+	if not teleportOk then
+		warn(string.format(
+			"[LobbyManager] TeleportAsync failed for placeId=%d: %s (privateServerId=%s)",
+			placeId, tostring(err), tostring(privateServerId)
+		))
+		notifyTeleportFailed(partyCopy, "Could not teleport to dungeon: " .. tostring(err))
+		lobby.countdown = false
+		return
+	end
+
+	-- Teleport call accepted; tear down the lobby. Players will be removed from
+	-- this server shortly via Players.PlayerRemoving anyway, but clearing here
+	-- keeps the lobby list accurate for everyone still in the hub.
+	for _, p in ipairs(lobby.players) do
+		playerLobby[p] = nil
+	end
+	lobbies[id] = nil
+	broadcast()
 end
 
 -- ── Remote handlers ──────────────────────────────────────────────────────────
