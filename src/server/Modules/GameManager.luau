@@ -82,6 +82,11 @@ local runConnections: { RBXScriptConnection } = {}
 local RunEndedEvent: RemoteEvent? = nil
 local RunStateChangedEvent: RemoteEvent? = nil
 local initialized = false
+-- Pre-generated dungeon held between init and the first doRun. Lets joining
+-- players see the dungeon immediately instead of the bare baseplate during the
+-- WAITING + STARTING countdown phases. Set back to nil in cleanupRun so the
+-- next loop iteration generates a fresh dungeon.
+local currentDungeon: DungeonGenResult? = nil
 
 --==========================================================
 -- RemoteEvent setup
@@ -193,6 +198,31 @@ local function stopDarkness()
 	local mod = tryRequireSibling("DarknessManager")
 	if mod and type(mod.stop) == "function" then
 		pcall(mod.stop)
+	end
+end
+
+-- Generate the dungeon if one isn't already standing. Called once at init so
+-- arriving players land in a fully-built dungeon, and again at the top of doRun
+-- so a fresh post-cleanup iteration gets a new layout.
+local function ensureDungeon()
+	if currentDungeon then return end
+	currentDungeon = generateDungeon()
+	setDungeonLighting()
+end
+
+-- Load the player's character (CharacterAutoLoads is off; see init) and pivot
+-- them onto the dungeon spawn before they're ever shown. Without this, the
+-- player would briefly see the baseplate / world origin while the dungeon waits
+-- for the run to start.
+local function pivotIntoDungeon(player: Player)
+	local dungeon = currentDungeon
+	if not dungeon then return end
+	if not player.Character then
+		player:LoadCharacter()
+	end
+	local char = player.Character or player.CharacterAdded:Wait()
+	if char then
+		char:PivotTo(dungeon.spawnCFrame)
 	end
 end
 
@@ -382,16 +412,16 @@ local function doRun(): RunResult
 	runStartTime = os.clock()
 	setState(STATE.RUNNING, runStartTime)
 
-	local dungeon = generateDungeon()
-	setDungeonLighting()
+	ensureDungeon()
+	local dungeon = currentDungeon
+	if not dungeon then
+		return { won = false, winner = nil, runTime = 0 }
+	end
 
-	-- Death is permanent for the run; disabling auto-respawn keeps dead bodies in place
-	-- until CLEANUP explicitly respawns everyone.
-	Players.CharacterAutoLoads = false
-
-	-- Spawn every connected player at the dungeon entrance. Players who joined during
-	-- STARTING already had a character (CharacterAutoLoads was still true); LoadCharacter
-	-- is a safety net in case any are missing.
+	-- Spawn every connected player at the dungeon entrance. CharacterAutoLoads is
+	-- already false (set in init), and PlayerAdded → pivotIntoDungeon has pre-pivoted
+	-- anyone who joined during WAITING/STARTING — this loop is a safety net for races
+	-- and the in-place Studio fallback where players cycle through cleanupRun.
 	for _, player in ipairs(Players:GetPlayers()) do
 		if not player.Character then
 			player:LoadCharacter()
@@ -529,9 +559,10 @@ end
 -- results banner without waiting for the DataStore round-trip.
 local function cleanupRun(result: RunResult)
 	cleanupDungeon()
+	currentDungeon = nil  -- next ensureDungeon() will build a fresh layout
 
-	Players.CharacterAutoLoads = true
-
+	-- CharacterAutoLoads stays false (set in init). The fallback path below manually
+	-- LoadCharacters dead players; living ones just get pivoted to the lobby spawn.
 	local connected = Players:GetPlayers()
 	if Config.PLACE_IDS.LOBBY ~= 0 and #connected > 0 then
 		local survivorIds: { number } = {}
@@ -612,6 +643,21 @@ function GameManager.init()
 
 	RunEndedEvent = getOrCreateSharedRemote("RunEndedEvent")
 	RunStateChangedEvent = getOrCreateSharedRemote("RunStateChanged")
+
+	-- Disable auto-load so arriving players don't briefly spawn at the world
+	-- origin / on the default baseplate. We manually LoadCharacter + pivot them
+	-- onto the dungeon spawn in pivotIntoDungeon, which fires from PlayerAdded.
+	Players.CharacterAutoLoads = false
+
+	-- Pre-build the dungeon NOW, before any player arrives, so the geometry is
+	-- in place the instant the lobby teleport delivers them. Without this, players
+	-- saw the bare baseplate for the full COUNTDOWN_DURATION (~5s).
+	ensureDungeon()
+
+	Players.PlayerAdded:Connect(pivotIntoDungeon)
+	for _, p in ipairs(Players:GetPlayers()) do
+		task.spawn(pivotIntoDungeon, p)
+	end
 
 	task.spawn(gameLoop)
 end
