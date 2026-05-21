@@ -52,9 +52,9 @@ workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 	end
 end)
 
-local vmSword = vmPart(Vector3.new(0.15, 0.15, 0.15), Color3.new(1, 1, 1))
-vmSword.Material    = Enum.Material.Neon
-vmSword.Reflectance = 0
+local vmSword = vmPart(Vector3.new(0.15, 0.15, 0.15), Color3.fromRGB(170, 175, 185))
+vmSword.Material    = Enum.Material.Metal
+vmSword.Reflectance = 0.1
 local vmSwordMesh = Instance.new("SpecialMesh")
 vmSwordMesh.MeshType = Enum.MeshType.FileMesh
 vmSwordMesh.MeshId   = "rbxassetid://85189930607665"

@@ -17,20 +17,27 @@ local function createSword(): Tool
 	tool.Name = "Sword"
 	tool.RequiresHandle = true
 	tool.CanBeDropped = false
-	-- Blade pointing straight up, handle gripped near the bottom — longsword at rest.
-	-- GripForward = (0,1,0) makes the blade (-Z axis) point up (+Y).
-	tool.GripPos     = Vector3.new(0, -0.3, 0)
-	tool.GripForward = Vector3.new(0, 1, 0)
-	tool.GripRight   = Vector3.new(1, 0, 0)
-	tool.GripUp      = Vector3.new(0, 0, -1)
+	-- Blade pointing straight up, hand gripping the hilt at the base.
+	-- Sword.fbx mesh has the blade along the Handle's +Y axis (FBX Y-up export),
+	-- with the blade's flat side along the Handle's +X axis. Grip rotates Handle
+	-- 90° around its +Y (blade axis) so the flat faces left/right and the edge
+	-- faces forward — standard sword grip. GripPos is at origin so the hand grips
+	-- exactly at the bottom of the mesh hilt (mesh y=0).
+	tool.GripPos     = Vector3.new(-0.5, -1.75, 0)
+	tool.GripForward = Vector3.new(-1, 0, 0)
+	tool.GripRight   = Vector3.new(0, 0, -1)
+	tool.GripUp      = Vector3.new(0, 1, 0)
 
-	-- Grip (invisible — visual comes from the SpecialMesh below).
+	-- Handle Part holds the SpecialMesh — Part transparency applies to the mesh too,
+	-- so this must stay visible. Color/Material here tint the mesh.
 	local handle = Instance.new("Part")
 	handle.Name = "Handle"
 	handle.Size = Vector3.new(0.3, 0.3, 1)
-	handle.Transparency = 1
+	handle.Transparency = 0
 	handle.CanCollide = false
-	handle.Material = Enum.Material.SmoothPlastic
+	handle.Color = Color3.fromRGB(170, 175, 185)
+	handle.Material = Enum.Material.Metal
+	handle.Reflectance = 0.1
 	handle.Parent = tool
 
 	local mesh = Instance.new("SpecialMesh")
@@ -40,11 +47,12 @@ local function createSword(): Tool
 	mesh.Parent   = handle
 
 	-- Three invisible hit-segment Parts welded along the blade length.
-	-- base → mid → tip from handle outward, evenly spaced across 4 studs (centres of thirds).
+	-- Blade extends along Handle's +Y axis (matching the Sword.fbx mesh orientation),
+	-- so segments are offset in +Y. base → mid → tip from hilt outward.
 	local segDefs = {
-		{ name = "BaseSegment", segType = "base", zOffset = -1.5 },
-		{ name = "MidSegment",  segType = "mid",  zOffset = -2.8 },
-		{ name = "TipSegment",  segType = "tip",  zOffset = -4.1 },
+		{ name = "BaseSegment", segType = "base", yOffset = 1.5 },
+		{ name = "MidSegment",  segType = "mid",  yOffset = 2.8 },
+		{ name = "TipSegment",  segType = "tip",  yOffset = 4.1 },
 	}
 
 	for _, def in ipairs(segDefs) do
@@ -60,7 +68,7 @@ local function createSword(): Tool
 		local weld = Instance.new("Weld")
 		weld.Part0 = handle
 		weld.Part1 = seg
-		weld.C0 = CFrame.new(0, 0, def.zOffset)
+		weld.C0 = CFrame.new(0, def.yOffset, 0)
 		weld.Parent = handle
 	end
 
