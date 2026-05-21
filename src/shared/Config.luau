@@ -62,7 +62,7 @@ Config.SKELETON = {
 	ATTACK_DAMAGE = 12,      -- HP per hit
 	ATTACK_COOLDOWN = 1.8,   -- seconds between swings
 	ATTACK_HIT_DELAY = 0.4,  -- seconds into attack anim when damage lands
-	WALK_ANIM_ID = "rbxassetid://83477454998440",
+	WALK_ANIM_ID = "rbxassetid://180426354",  -- Default R6 walk (Roblox-owned, always loadable)
 	ATTACK_ANIM_ID = "",     -- fill in your attack animation ID here
 }
 
