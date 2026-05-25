@@ -22,6 +22,7 @@ local CollectionService = game:GetService("CollectionService")
 local DataStoreService  = game:GetService("DataStoreService")
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage     = game:GetService("ServerStorage")
 
 local LobbyShared  = ReplicatedStorage:WaitForChild("LobbyShared")
 local LobbyConfig  = require(LobbyShared:WaitForChild("LobbyConfig"))
@@ -91,6 +92,13 @@ BuyItem.Parent = Shared
 local EquipItem: RemoteFunction = Instance.new("RemoteFunction")
 EquipItem.Name   = "EquipItem"
 EquipItem.Parent = Shared
+
+-- Server-only BindableFunction so sibling scripts (notably LobbyManager) can
+-- read a player's equipped loadout without a roundtrip through Shared/Players.
+-- Parented to ServerStorage so it never replicates.
+local GetShopState: BindableFunction = Instance.new("BindableFunction")
+GetShopState.Name   = "GetShopState"
+GetShopState.Parent = ServerStorage
 
 -- ── State helpers ────────────────────────────────────────────────────────────
 
@@ -204,6 +212,15 @@ end
 local function broadcastState(player: Player)
 	if not player.Parent then return end
 	ShopStateEv:FireClient(player, buildPayload(player))
+end
+
+-- Sibling-script accessor. Returns the payload for `player`, or nil if the
+-- argument isn't a Player still in the game. LobbyManager invokes this at
+-- teleport time to bundle equipped ids into TeleportData.
+GetShopState.OnInvoke = function(player: any): ShopStatePayload?
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then return nil end
+	if not player.Parent then return nil end
+	return buildPayload(player)
 end
 
 -- ── Shop-counter ProximityPrompts ────────────────────────────────────────────

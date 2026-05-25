@@ -21,6 +21,7 @@
 local CollectionService = game:GetService("CollectionService")
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage     = game:GetService("ServerStorage")
 local TeleportService   = game:GetService("TeleportService")
 
 local LobbyShared  = ReplicatedStorage:WaitForChild("LobbyShared")
@@ -198,19 +199,41 @@ local function startGame(lobby: Lobby)
 		return
 	end
 
+	-- Pull each party member's equipped Weapon/Armour from ShopManager so the
+	-- dungeon side can spawn the right gear. ShopManager parents a server-only
+	-- BindableFunction "GetShopState" in ServerStorage; we wait briefly in case
+	-- ShopManager hasn't finished loading yet.
+	local getShopState = ServerStorage:FindFirstChild("GetShopState") :: BindableFunction?
+	if not getShopState then
+		getShopState = ServerStorage:WaitForChild("GetShopState", 2) :: BindableFunction?
+	end
+
+	local equippedByUserId: { [string]: { Weapon: string?, Armour: string? } } = {}
+	local userIds: { number } = {}
+	for _, p in ipairs(lobby.players) do
+		table.insert(userIds, p.UserId)
+		if getShopState then
+			local s = getShopState:Invoke(p)
+			if s and type(s.equipped) == "table" then
+				equippedByUserId[tostring(p.UserId)] = {
+					Weapon = s.equipped.Weapon,
+					Armour = s.equipped.Armour,
+				}
+			end
+		end
+	end
+
 	local opts = Instance.new("TeleportOptions")
 	opts:SetTeleportData({
 		fromLobby    = true,
 		lobbyId      = lobby.id,
 		maxPlayers   = lobby.maxPlayers,
 		private      = lobby.private,
-		partyUserIds = (function()
-			local ids = {}
-			for _, p in ipairs(lobby.players) do
-				table.insert(ids, p.UserId)
-			end
-			return ids
-		end)(),
+		partyUserIds = userIds,
+		-- userId-string keyed so the dungeon can look up loadout per player.
+		-- String keys because TeleportData serialises through JSON, which would
+		-- coerce integer keys to strings on the receiving side anyway.
+		equipped     = equippedByUserId,
 	})
 
 	-- Private parties try ReserveServer first. Both modes fall back to a public

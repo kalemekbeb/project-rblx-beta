@@ -4,15 +4,28 @@
 -- Visual: Sword.fbx mesh (rbxassetid://85189930607665) on an invisible Handle.
 -- Three invisible HitSegment parts are welded along the blade and tagged for SwordHitbox raycasts.
 -- The sword is re-given on CharacterAdded so respawns always start armed.
+--
+-- Per-player weapon stats (damage multiplier, reach multiplier, cooldown
+-- multiplier, handle tint) come from PlayerLoadout. We bake the multipliers
+-- onto the Tool itself as attributes so SwordHitbox can read them without a
+-- second module lookup per swing.
 
 local CollectionService = game:GetService("CollectionService")
-local Players = game:GetService("Players")
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local PlayerLoadout = require(script.Parent:WaitForChild("Modules"):WaitForChild("PlayerLoadout"))
+local ShopCatalog   = require(ReplicatedStorage:WaitForChild("LobbyShared"):WaitForChild("ShopCatalog"))
+
+type WeaponStats = ShopCatalog.WeaponStats
 
 local HIT_SEGMENT_TAG = "HitSegment"
 local SEGMENT_TYPE_ATTR = "SegmentType"
 
--- Build and return a fresh sword Tool (not yet parented).
-local function createSword(): Tool
+-- Build and return a fresh sword Tool (not yet parented) tinted/sized to the
+-- given weapon stats. Multipliers are stored on the Tool as attributes (read
+-- by SwordHitbox) so the hitbox stays a single function regardless of weapon.
+local function createSword(stats: WeaponStats): Tool
 	local tool = Instance.new("Tool")
 	tool.Name = "Sword"
 	tool.RequiresHandle = true
@@ -28,6 +41,11 @@ local function createSword(): Tool
 	tool.GripRight   = Vector3.new(0, 0, -1)
 	tool.GripUp      = Vector3.new(0, 1, 0)
 
+	-- SwordHitbox reads these to derive per-swing damage / reach / cooldown.
+	tool:SetAttribute("DamageMultiplier",   stats.damage)
+	tool:SetAttribute("ReachMultiplier",    stats.reach)
+	tool:SetAttribute("CooldownMultiplier", stats.cooldown)
+
 	-- Handle Part holds the SpecialMesh — Part transparency applies to the mesh too,
 	-- so this must stay visible. Color/Material here tint the mesh.
 	local handle = Instance.new("Part")
@@ -35,7 +53,7 @@ local function createSword(): Tool
 	handle.Size = Vector3.new(0.3, 0.3, 1)
 	handle.Transparency = 0
 	handle.CanCollide = false
-	handle.Color = Color3.fromRGB(170, 175, 185)
+	handle.Color = stats.color
 	handle.Material = Enum.Material.Metal
 	handle.Reflectance = 0.1
 	handle.Parent = tool
@@ -81,7 +99,8 @@ local function giveSword(player: Player)
 	if not player or not player.Parent then
 		return
 	end
-	local sword = createSword()
+	local stats = PlayerLoadout.getWeaponStats(player)
+	local sword = createSword(stats)
 
 	local leftGrip: Weld? = nil
 	sword.Equipped:Connect(function()

@@ -15,8 +15,9 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Config = require(Shared:WaitForChild("Config"))
+local Shared        = ReplicatedStorage:WaitForChild("Shared")
+local Config        = require(Shared:WaitForChild("Config"))
+local PlayerLoadout = require(script.Parent:WaitForChild("PlayerLoadout"))
 
 -- Sentinel radius broadcast on stop(). Clients interpret math.huge as "zone
 -- cleared" — the same convention as the old wallX sentinel.
@@ -82,7 +83,8 @@ local function tick(exitPosition: Vector3, rate: number, interval: number): numb
 		end
 		local hrpPos = (hrp :: BasePart).Position
 		if (hrpPos - (currentCenter :: Vector3)).Magnitude > (currentRadius :: number) then
-			humanoid:TakeDamage(Config.DARKNESS.DOT_DAMAGE)
+			-- Routed so armour damageMultiplier applies to the darkness DoT too.
+			PlayerLoadout.applyDamage(humanoid, Config.DARKNESS.DOT_DAMAGE)
 		else
 			livingCount += 1
 		end

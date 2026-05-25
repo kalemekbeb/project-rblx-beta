@@ -120,19 +120,23 @@ end
 -- Cast a single short raycast outward from a HitSegment part and resolve into a
 -- HitResult. Applies damage as a side effect on a confirmed hit and fires
 -- HitFeedbackEvent to the attacker. alreadyHit dedupes Humanoids within a swing.
--- params: attacker, segment, raycastParams, alreadyHit
+-- weaponDamageMult / weaponReachMult come from the Tool's attributes (set by
+-- SwordGiver from the player's equipped weapon stats); both default to 1.0.
+-- params: attacker, segment, raycastParams, alreadyHit, weaponDamageMult, weaponReachMult
 -- returns: HitResult describing this single ray's outcome
 local function raycastSegment(
 	attacker: Player,
 	segment: BasePart,
 	raycastParams: RaycastParams,
-	alreadyHit: { [Humanoid]: boolean }
+	alreadyHit: { [Humanoid]: boolean },
+	weaponDamageMult: number,
+	weaponReachMult: number
 ): HitResult
 	local origin = segment.Position
 	local char = attacker.Character
 	local hrp   = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local direction = (hrp and hrp.CFrame.LookVector or segment.CFrame.LookVector)
-		* Config.SWORD.SEGMENT_RAY_LENGTH
+		* Config.SWORD.SEGMENT_RAY_LENGTH * weaponReachMult
 
 	local result = workspace:Raycast(origin, direction, raycastParams)
 	if not result then
@@ -159,7 +163,7 @@ local function raycastSegment(
 		return { hit = false, damage = 0, hitPart = hitPart }
 	end
 
-	local damage = Config.SWORD.BASE_DAMAGE * multiplierFor(segmentType :: string)
+	local damage = Config.SWORD.BASE_DAMAGE * multiplierFor(segmentType :: string) * weaponDamageMult
 	if damage <= 0 then
 		return { hit = false, damage = 0, hitPart = hitPart }
 	end
@@ -174,9 +178,23 @@ local function raycastSegment(
 	return { hit = true, damage = damage, hitPart = hitPart }
 end
 
+-- Read a positive number Tool attribute or fall back to the default. Used to
+-- pull SwordGiver's per-weapon multipliers (DamageMultiplier / ReachMultiplier
+-- / CooldownMultiplier) without crashing on swords built before this change.
+-- params: tool, name, default
+-- returns: number
+local function readMult(tool: Tool, name: string, default: number): number
+	local v = tool:GetAttribute(name)
+	if typeof(v) == "number" and v > 0 then
+		return v
+	end
+	return default
+end
+
 -- Run a full swing: each Heartbeat frame, raycast every HitSegment for up to
 -- SWING_DURATION seconds. Aborts cleanly if the player un-equips, dies, or the
--- tool is destroyed mid-swing.
+-- tool is destroyed mid-swing. Per-weapon damage/reach multipliers are baked
+-- onto the Tool by SwordGiver — defaults to 1.0 for swords that lack them.
 -- params: attacker, tool
 -- returns: nothing
 local function runSwing(attacker: Player, tool: Tool)
@@ -194,6 +212,9 @@ local function runSwing(attacker: Player, tool: Tool)
 	if #segments == 0 then
 		return
 	end
+
+	local weaponDamageMult = readMult(tool, "DamageMultiplier", 1)
+	local weaponReachMult  = readMult(tool, "ReachMultiplier", 1)
 
 	local raycastParams = RaycastParams.new()
 	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -215,7 +236,7 @@ local function runSwing(attacker: Player, tool: Tool)
 
 		for _, segment in ipairs(segments) do
 			if segment.Parent then
-				raycastSegment(attacker, segment, raycastParams, alreadyHit)
+				raycastSegment(attacker, segment, raycastParams, alreadyHit, weaponDamageMult, weaponReachMult)
 			end
 		end
 
@@ -247,7 +268,8 @@ local function onSwingRequested(player: Player)
 	-- Cooldown is keyed by Player, not Tool: dropping and re-equipping the sword
 	-- intentionally does NOT reset cooldown. Stops an exploiter from spamming
 	-- equip/unequip to bypass the swing-rate cap.
-	if now - last < Config.SWORD.SWING_COOLDOWN then
+	local cooldown = Config.SWORD.SWING_COOLDOWN * readMult(tool, "CooldownMultiplier", 1)
+	if now - last < cooldown then
 		return
 	end
 	lastSwingTime[player] = now

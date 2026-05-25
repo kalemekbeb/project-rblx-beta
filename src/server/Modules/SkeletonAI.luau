@@ -11,9 +11,10 @@ local PathfindingService = game:GetService("PathfindingService")
 local Players            = game:GetService("Players")
 local ReplicatedStorage  = game:GetService("ReplicatedStorage")
 
-local Shared      = ReplicatedStorage:WaitForChild("Shared")
-local Config      = require(Shared:WaitForChild("Config"))
-local LootManager = require(script.Parent:WaitForChild("LootManager"))
+local Shared         = ReplicatedStorage:WaitForChild("Shared")
+local Config         = require(Shared:WaitForChild("Config"))
+local LootManager    = require(script.Parent:WaitForChild("LootManager"))
+local PlayerLoadout  = require(script.Parent:WaitForChild("PlayerLoadout"))
 
 local SKELETON_TAG = "Skeleton"
 
@@ -136,7 +137,10 @@ local function runSkeletonAI(model: Model)
 				end
 				local targetHum = target:FindFirstChildOfClass("Humanoid")
 				if targetHum and targetHum.Health > 0 then
-					targetHum:TakeDamage(Config.SKELETON.ATTACK_DAMAGE)
+					-- Routed through PlayerLoadout so the victim's armour
+					-- damageMultiplier applies. For non-player victims this
+					-- just falls through to plain TakeDamage.
+					PlayerLoadout.applyDamage(targetHum, Config.SKELETON.ATTACK_DAMAGE)
 				end
 			end)
 
