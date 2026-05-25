@@ -27,6 +27,8 @@ local Workspace         = game:GetService("Workspace")
 local Shared  = ReplicatedStorage:WaitForChild("Shared")
 local Config  = require(Shared:WaitForChild("Config"))
 
+local SwordHitbox = require(script.Parent:WaitForChild("SwordHitbox"))
+
 -- DataStore handles are optional: in Studio without API services they throw at
 -- construction, which would kill the entire module. Guard so the run loop still
 -- works for offline testing; saveRunStats no-ops when these are nil.
@@ -410,6 +412,7 @@ local function doRun(): RunResult
 	winnerPlayer = nil
 	livingPlayers = {}
 	runStartTime = os.clock()
+	SwordHitbox.resetKills()  -- fresh run; kills don't carry over (Studio loop)
 	setState(STATE.RUNNING, runStartTime)
 
 	ensureDungeon()
@@ -570,6 +573,14 @@ local function cleanupRun(result: RunResult)
 			table.insert(survivorIds, player.UserId)
 		end
 
+		-- Per-player kill counts for the lobby to compute coin rewards. String
+		-- keys because TeleportData serialises through JSON, which coerces
+		-- integer keys to strings on the receiving side anyway.
+		local killsByUserId: { [string]: number } = {}
+		for _, player in ipairs(connected) do
+			killsByUserId[tostring(player.UserId)] = SwordHitbox.getKills(player)
+		end
+
 		local opts = Instance.new("TeleportOptions")
 		opts:SetTeleportData({
 			fromDungeon  = true,
@@ -577,6 +588,7 @@ local function cleanupRun(result: RunResult)
 			winnerUserId = result.winner and result.winner.UserId or nil,
 			runTimeMs    = math.floor(result.runTime * 1000),
 			survivorIds  = survivorIds,
+			kills        = killsByUserId,
 		})
 		pcall(function()
 			TeleportService:TeleportAsync(Config.PLACE_IDS.LOBBY, connected, opts)

@@ -18,8 +18,10 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
-local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Config = require(Shared:WaitForChild("Config"))
+local Shared      = ReplicatedStorage:WaitForChild("Shared")
+local Config      = require(Shared:WaitForChild("Config"))
+local LobbyShared = ReplicatedStorage:WaitForChild("LobbyShared")
+local LobbyConfig = require(LobbyShared:WaitForChild("LobbyConfig"))
 
 local HIT_SEGMENT_TAG = "HitSegment"
 
@@ -28,6 +30,10 @@ local SwordHitbox = {}
 -- Per-Player cooldown table. Keyed by the Player Instance — NOT by Tool —
 -- so dropping and re-equipping the sword cannot reset the swing cooldown.
 local lastSwingTime: { [Player]: number } = {}
+
+-- Per-run kill count (NPC kills only — co-op players never count). Cleared by
+-- GameManager between runs via SwordHitbox.resetKills().
+local killsByPlayer: { [Player]: number } = {}
 
 -- RemoteEvent refs assigned during init(); kept as module-scope upvalues so the
 -- raycast/swing helpers defined below can fire HitFeedbackEvent post-init.
@@ -205,8 +211,20 @@ local function runSwing(attacker: Player, tool: Tool)
 				if damage > 0 then
 					victim:TakeDamage(damage)
 					alreadyHit[victim] = true
+					-- Last-hit kill credit: only for NPC victims (players never
+					-- count as kills even with FRIENDLY_FIRE). On lethal hit,
+					-- bump the per-run counter and tag the feedback event so
+					-- the client knows to pop a coin number alongside the
+					-- damage number.
+					local killReward: number? = nil
+					if victim.Health <= 0
+						and not Players:GetPlayerFromCharacter(victim.Parent :: Instance)
+					then
+						killsByPlayer[attacker] = (killsByPlayer[attacker] or 0) + 1
+						killReward = LobbyConfig.COIN_PER_KILL
+					end
 					if HitFeedbackEvent then
-						HitFeedbackEvent:FireClient(attacker, result.Position, zone, damage)
+						HitFeedbackEvent:FireClient(attacker, result.Position, zone, damage, killReward)
 					end
 				end
 			end
@@ -250,6 +268,19 @@ local function onSwingRequested(player: Player)
 	task.spawn(runSwing, player, tool)
 end
 
+-- Read the per-run kill count for `player`. Returns 0 if no kills recorded.
+-- GameManager calls this in cleanupRun to bundle kills into TeleportData.
+function SwordHitbox.getKills(player: Player): number
+	return killsByPlayer[player] or 0
+end
+
+-- Clear the kill counter for every player. GameManager calls this at the
+-- start of a fresh run so kills don't accumulate across runs in the same
+-- server (Studio loop testing).
+function SwordHitbox.resetKills()
+	killsByPlayer = {}
+end
+
 -- Public entry point. Wires the RemoteEvents and server listeners.
 -- Safe to call multiple times; subsequent calls are no-ops.
 -- params: none
@@ -266,6 +297,7 @@ function SwordHitbox.init()
 	swingEvent.OnServerEvent:Connect(onSwingRequested)
 	Players.PlayerRemoving:Connect(function(player)
 		lastSwingTime[player] = nil
+		killsByPlayer[player] = nil
 	end)
 end
 

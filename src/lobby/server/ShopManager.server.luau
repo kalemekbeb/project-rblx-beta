@@ -100,6 +100,14 @@ local GetShopState: BindableFunction = Instance.new("BindableFunction")
 GetShopState.Name   = "GetShopState"
 GetShopState.Parent = ServerStorage
 
+-- Server-only BindableFunction used by ResultsHandler to credit coins earned
+-- in a dungeon run. Returns the new coin balance on success, nil on failure
+-- (bad args or player not present). Broadcasts ShopState so any open shop UI
+-- updates immediately.
+local AwardCoins: BindableFunction = Instance.new("BindableFunction")
+AwardCoins.Name   = "AwardCoins"
+AwardCoins.Parent = ServerStorage
+
 -- ── State helpers ────────────────────────────────────────────────────────────
 
 local function freshState(): PlayerShopState
@@ -221,6 +229,26 @@ GetShopState.OnInvoke = function(player: any): ShopStatePayload?
 	if typeof(player) ~= "Instance" or not player:IsA("Player") then return nil end
 	if not player.Parent then return nil end
 	return buildPayload(player)
+end
+
+-- Credit `amount` coins to `player`. Returns the new balance on success.
+-- Skips negative or non-numeric amounts (callers shouldn't subtract via this
+-- BindableFunction — purchases go through the validated BuyItem RemoteFunction).
+-- Waits for DataStore load to complete before adding so a racing loadState
+-- can't overwrite the awarded coins with the persisted value.
+AwardCoins.OnInvoke = function(player: any, amount: any): number?
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then return nil end
+	if not player.Parent then return nil end
+	if type(amount) ~= "number" or amount <= 0 then return nil end
+	local deadline = os.clock() + 10
+	while loadOk[player] == nil and os.clock() < deadline do
+		task.wait(0.1)
+		if not player.Parent then return nil end
+	end
+	local s = getOrCreateState(player)
+	s.coins += math.floor(amount)
+	broadcastState(player)
+	return s.coins
 end
 
 -- ── Shop-counter ProximityPrompts ────────────────────────────────────────────

@@ -22,4 +22,11 @@ LobbyConfig.TOTAL_KILLS_ODS       = "TotalKills_v1"
 -- stay in one registry.
 LobbyConfig.SHOP_STORE_NAME       = "DungeonSprintShop_v1"
 
+-- Coin reward formula: kills * COIN_PER_KILL + (won and COIN_WIN_BONUS or COIN_LOSS_BONUS).
+-- Tuned so winning is the dominant source of progression and death gives
+-- ~nothing — encourages survival over kill-farming.
+LobbyConfig.COIN_PER_KILL         = 3
+LobbyConfig.COIN_WIN_BONUS        = 75
+LobbyConfig.COIN_LOSS_BONUS       = 0
+
 return LobbyConfig

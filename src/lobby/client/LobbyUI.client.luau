@@ -341,6 +341,8 @@ type RunResultPayload = {
 	winnerUserId : number?,
 	runTimeMs    : number,
 	survivorIds  : { number },
+	kills        : number?,
+	coinsEarned  : number?,
 }
 
 local resultBanner          = Instance.new("Frame")
@@ -392,6 +394,12 @@ local resultToken = 0
 
 local function showResult(payload: RunResultPayload)
 	local seconds = payload.runTimeMs / 1000
+	local kills   = payload.kills or 0
+	local coins   = payload.coinsEarned or 0
+	-- Suffix appended to the detail line so wins and wipes both show the
+	-- coin reward without restructuring the banner layout.
+	local rewardSuffix = string.format("  •  %d kill%s  •  +%d coins",
+		kills, kills == 1 and "" or "s", coins)
 	if payload.won then
 		resultBanner.BackgroundColor3 = Color3.fromRGB(30, 60, 30)
 		resultHeader.TextColor3       = Color3.fromRGB(120, 230, 130)
@@ -399,12 +407,12 @@ local function showResult(payload: RunResultPayload)
 		local winnerName              = payload.winnerUserId
 			and resolveName(payload.winnerUserId)
 			or  "Someone"
-		resultDetail.Text             = string.format("%s reached the exit in %.2fs", winnerName, seconds)
+		resultDetail.Text             = string.format("%s reached the exit in %.2fs%s", winnerName, seconds, rewardSuffix)
 	else
 		resultBanner.BackgroundColor3 = Color3.fromRGB(70, 25, 25)
 		resultHeader.TextColor3       = Color3.fromRGB(240, 110, 110)
 		resultHeader.Text             = "WIPE"
-		resultDetail.Text             = string.format("Run lasted %.2fs", seconds)
+		resultDetail.Text             = string.format("Run lasted %.2fs%s", seconds, rewardSuffix)
 	end
 	resultBanner.Visible = true
 
