@@ -163,8 +163,10 @@ local function createPartyCircle(index: number, pos: Vector3)
 
 	local countLabel                  = Instance.new("TextLabel")
 	countLabel.Name                   = "Count"
-	countLabel.Size                   = UDim2.new(1, 0, 0.65, 0)
-	countLabel.Position               = UDim2.new(0, 0, 0.35, 0)
+	-- Half the previous height (0.65 -> 0.325), centered in its old slot, so
+	-- the TextScaled count reads at roughly half its previous size.
+	countLabel.Size                   = UDim2.new(1, 0, 0.325, 0)
+	countLabel.Position               = UDim2.new(0, 0, 0.5125, 0)
 	countLabel.BackgroundTransparency = 1
 	countLabel.Text                   = "0/2"
 	countLabel.Font                   = Enum.Font.GothamBold
