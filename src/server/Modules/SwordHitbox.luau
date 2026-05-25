@@ -2,10 +2,16 @@
 -- SwordHitbox.luau (ModuleScript)
 -- Server-authoritative sword hitbox. Public surface: SwordHitbox.init().
 -- After init: clients fire SwordSwingEvent on Tool.Activated; this module
--- validates the request, runs per-frame raycasts from each "HitSegment"-tagged
--- part for SWING_DURATION seconds, applies damage via Humanoid:TakeDamage, and
--- fires HitFeedbackEvent back to the attacker for client VFX/SFX.
--- Damage is never trusted from the client.
+-- validates the request, runs per-frame raycasts from the attacker's Head in
+-- head.LookVector direction for SWING_DURATION seconds, applies damage via
+-- Humanoid:TakeDamage, and fires HitFeedbackEvent back to the attacker for
+-- client VFX/SFX. Damage is never trusted from the client.
+--
+-- Head.LookVector reflects the camera pitch on R6 in first-person, so the ray
+-- follows the player's crosshair — including up/down aim. Hit zone (base/mid/
+-- tip) is classified by distance from origin rather than by which physical
+-- HitSegment part was hit; the Tool still carries HitSegment-tagged parts so
+-- findEquippedSword can identify swords.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -14,12 +20,8 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
-local Types = require(Shared:WaitForChild("Types"))
-
-type HitResult = Types.HitResult
 
 local HIT_SEGMENT_TAG = "HitSegment"
-local SEGMENT_TYPE_ATTR = "SegmentType"
 
 local SwordHitbox = {}
 
@@ -117,67 +119,6 @@ local function isFriendlyPlayer(attacker: Player, victimHumanoid: Humanoid): boo
 	return true
 end
 
--- Cast a single short raycast outward from a HitSegment part and resolve into a
--- HitResult. Applies damage as a side effect on a confirmed hit and fires
--- HitFeedbackEvent to the attacker. alreadyHit dedupes Humanoids within a swing.
--- weaponDamageMult / weaponReachMult come from the Tool's attributes (set by
--- SwordGiver from the player's equipped weapon stats); both default to 1.0.
--- params: attacker, segment, raycastParams, alreadyHit, weaponDamageMult, weaponReachMult
--- returns: HitResult describing this single ray's outcome
-local function raycastSegment(
-	attacker: Player,
-	segment: BasePart,
-	raycastParams: RaycastParams,
-	alreadyHit: { [Humanoid]: boolean },
-	weaponDamageMult: number,
-	weaponReachMult: number
-): HitResult
-	local origin = segment.Position
-	local char = attacker.Character
-	local hrp   = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local direction = (hrp and hrp.CFrame.LookVector or segment.CFrame.LookVector)
-		* Config.SWORD.SEGMENT_RAY_LENGTH * weaponReachMult
-
-	local result = workspace:Raycast(origin, direction, raycastParams)
-	if not result then
-		return { hit = false, damage = 0, hitPart = nil }
-	end
-
-	local hitPart = result.Instance
-	local model = hitPart:FindFirstAncestorOfClass("Model")
-	local humanoid = model and model:FindFirstChildOfClass("Humanoid")
-	if not humanoid or humanoid.Health <= 0 then
-		return { hit = false, damage = 0, hitPart = hitPart }
-	end
-
-	if alreadyHit[humanoid] then
-		return { hit = false, damage = 0, hitPart = hitPart }
-	end
-
-	if not Config.SWORD.FRIENDLY_FIRE and isFriendlyPlayer(attacker, humanoid) then
-		return { hit = false, damage = 0, hitPart = hitPart }
-	end
-
-	local segmentType = segment:GetAttribute(SEGMENT_TYPE_ATTR)
-	if typeof(segmentType) ~= "string" then
-		return { hit = false, damage = 0, hitPart = hitPart }
-	end
-
-	local damage = Config.SWORD.BASE_DAMAGE * multiplierFor(segmentType :: string) * weaponDamageMult
-	if damage <= 0 then
-		return { hit = false, damage = 0, hitPart = hitPart }
-	end
-
-	humanoid:TakeDamage(damage)
-	alreadyHit[humanoid] = true
-
-	if HitFeedbackEvent then
-		HitFeedbackEvent:FireClient(attacker, result.Position, segmentType :: string, damage)
-	end
-
-	return { hit = true, damage = damage, hitPart = hitPart }
-end
-
 -- Read a positive number Tool attribute or fall back to the default. Used to
 -- pull SwordGiver's per-weapon multipliers (DamageMultiplier / ReachMultiplier
 -- / CooldownMultiplier) without crashing on swords built before this change.
@@ -191,10 +132,28 @@ local function readMult(tool: Tool, name: string, default: number): number
 	return default
 end
 
--- Run a full swing: each Heartbeat frame, raycast every HitSegment for up to
--- SWING_DURATION seconds. Aborts cleanly if the player un-equips, dies, or the
--- tool is destroyed mid-swing. Per-weapon damage/reach multipliers are baked
--- onto the Tool by SwordGiver — defaults to 1.0 for swords that lack them.
+-- Classify a hit by distance from the attacker's head. Mirrors the legacy
+-- segment offsets so TIP_MULTIPLIER/MID_MULTIPLIER/BASE_MULTIPLIER still mean
+-- the same thing: far hits = tip (max reward), close hits = base.
+-- Thresholds scale with reachMult so weapons with shorter reach (dagger) still
+-- have proportional tip/mid/base zones.
+-- params: distance, reachMult
+-- returns: "base" | "mid" | "tip"
+local function classifyZone(distance: number, reachMult: number): string
+	if distance > 2.8 * reachMult then
+		return "tip"
+	elseif distance > 1.5 * reachMult then
+		return "mid"
+	end
+	return "base"
+end
+
+-- Run a full swing: each Heartbeat frame, raycast forward from the player's
+-- Head in head.LookVector direction (R6 head Motor6D follows the camera pitch
+-- in first-person, so this aims where the crosshair points). Aborts cleanly
+-- if the player un-equips, dies, or the tool is destroyed mid-swing.
+-- Per-weapon damage/reach multipliers are baked onto the Tool by SwordGiver —
+-- defaults to 1.0 for swords that lack them.
 -- params: attacker, tool
 -- returns: nothing
 local function runSwing(attacker: Player, tool: Tool)
@@ -203,18 +162,9 @@ local function runSwing(attacker: Player, tool: Tool)
 		return
 	end
 
-	local segments: { BasePart } = {}
-	for _, descendant in ipairs(tool:GetDescendants()) do
-		if descendant:IsA("BasePart") and CollectionService:HasTag(descendant, HIT_SEGMENT_TAG) then
-			table.insert(segments, descendant)
-		end
-	end
-	if #segments == 0 then
-		return
-	end
-
 	local weaponDamageMult = readMult(tool, "DamageMultiplier", 1)
 	local weaponReachMult  = readMult(tool, "ReachMultiplier", 1)
+	local maxReach         = Config.SWORD.SEGMENT_RAY_LENGTH * weaponReachMult
 
 	local raycastParams = RaycastParams.new()
 	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -229,14 +179,36 @@ local function runSwing(attacker: Player, tool: Tool)
 			break
 		end
 		local char = attacker.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hum  = char and char:FindFirstChildOfClass("Humanoid")
 		if not hum or hum.Health <= 0 then
 			break
 		end
+		local head = char and char:FindFirstChild("Head") :: BasePart?
+		if not head then
+			break
+		end
 
-		for _, segment in ipairs(segments) do
-			if segment.Parent then
-				raycastSegment(attacker, segment, raycastParams, alreadyHit, weaponDamageMult, weaponReachMult)
+		local origin    = head.Position
+		local direction = head.CFrame.LookVector * maxReach
+		local result    = workspace:Raycast(origin, direction, raycastParams)
+		if result and result.Instance then
+			local model  = result.Instance:FindFirstAncestorOfClass("Model")
+			local victim = model and model:FindFirstChildOfClass("Humanoid")
+			if victim
+				and victim.Health > 0
+				and not alreadyHit[victim]
+				and (Config.SWORD.FRIENDLY_FIRE or not isFriendlyPlayer(attacker, victim))
+			then
+				local distance = (result.Position - origin).Magnitude
+				local zone     = classifyZone(distance, weaponReachMult)
+				local damage   = Config.SWORD.BASE_DAMAGE * multiplierFor(zone) * weaponDamageMult
+				if damage > 0 then
+					victim:TakeDamage(damage)
+					alreadyHit[victim] = true
+					if HitFeedbackEvent then
+						HitFeedbackEvent:FireClient(attacker, result.Position, zone, damage)
+					end
+				end
 			end
 		end
 
