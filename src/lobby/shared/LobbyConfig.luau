@@ -8,8 +8,9 @@ local LobbyConfig = {}
 LobbyConfig.DUNGEON_PLACE_ID      = 107330331389526
 LobbyConfig.LOBBY_PLACE_ID        = 102271647706537
 
-LobbyConfig.MAX_LOBBY_SIZE        = 2   -- max players per lobby
+LobbyConfig.MAX_LOBBY_SIZE        = 4   -- max players per lobby (1-4 selectable)
 LobbyConfig.LOBBY_START_COUNTDOWN = 5   -- seconds after full before teleport
+LobbyConfig.LOBBY_CANCEL_TIMEOUT  = 20  -- seconds a lobby waits to fill before auto-canceling
 LobbyConfig.LEADERBOARD_SIZE      = 10  -- top N per category
 
 -- DataStore key prefix shared by lobby and dungeon places.

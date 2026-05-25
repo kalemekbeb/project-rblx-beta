@@ -1,27 +1,29 @@
 --!strict
 -- LobbyRoom.server.luau
--- Procedurally constructs the hub room: floor, walls, ceiling, SpawnLocation,
--- a leaderboard board on the north wall, and a lobby-kiosk with a ProximityPrompt.
--- CollectionService tags allow other scripts to find the board and kiosk by tag.
+-- Builds the core lobby plaza: cobblestone floor, perimeter border, night
+-- lighting + starry sky, the SpawnLocation, and the three party-circle discs
+-- that drive lobby joining.
+--
+-- Sibling scripts:
+--   LobbyDecor.server.luau   — castle silhouettes, ruins, perimeter torches
+--   LobbyVendors.server.luau — Armour / Weapons / Training stalls, leaderboard
 
 local CollectionService = game:GetService("CollectionService")
+local Lighting          = game:GetService("Lighting")
 local Workspace         = game:GetService("Workspace")
 
-local FLOOR_SIZE      = 80
-local WALL_H          = 18
-local WALL_T          = 2
-local HALF            = FLOOR_SIZE / 2
+local FLOOR_SIZE = 120
+local HALF       = FLOOR_SIZE / 2
 
 local COL_STONE  = BrickColor.new("Medium stone grey")
 local COL_DARK   = BrickColor.new("Dark stone grey")
-local COL_BLACK  = BrickColor.new("Black")
-local COL_RED    = BrickColor.new("Bright red")
 local MAT_SLATE  = Enum.Material.Slate
+local MAT_STONE  = Enum.Material.Cobblestone
 local MAT_SMOOTH = Enum.Material.SmoothPlastic
 
-local room = Instance.new("Model")
-room.Name  = "LobbyRoom"
-room.Parent = Workspace
+local room      = Instance.new("Model")
+room.Name       = "LobbyRoom"
+room.Parent     = Workspace
 
 local function part(name: string, size: Vector3, cf: CFrame, col: BrickColor, mat: Enum.Material): Part
 	local p         = Instance.new("Part")
@@ -35,43 +37,49 @@ local function part(name: string, size: Vector3, cf: CFrame, col: BrickColor, ma
 	return p
 end
 
--- ── Structure ────────────────────────────────────────────────────────────────
+-- ── Lighting + Sky ───────────────────────────────────────────────────────────
+-- Open starry night. These overrides win over the sync-time defaults in
+-- lobby.project.json once the place is running.
 
--- Floor sits with its top face at Y = 0.
+Lighting.ClockTime           = 0          -- midnight: full stars, moon high
+Lighting.GeographicLatitude  = 41
+Lighting.Ambient             = Color3.fromRGB(25, 25, 45)
+Lighting.OutdoorAmbient      = Color3.fromRGB(35, 35, 60)
+Lighting.Brightness          = 1.5
+Lighting.GlobalShadows       = true
+Lighting.FogColor            = Color3.fromRGB(18, 18, 32)
+Lighting.FogStart            = 140
+Lighting.FogEnd              = 440
+
+-- Strip any prior Sky so repeated Play sessions don't stack instances.
+for _, c in ipairs(Lighting:GetChildren()) do
+	if c:IsA("Sky") then c:Destroy() end
+end
+local sky                = Instance.new("Sky")
+sky.Name                 = "NightSky"
+sky.StarCount            = 6000
+sky.SunAngularSize       = 0
+sky.MoonAngularSize      = 11
+sky.Parent               = Lighting
+
+-- ── Floor + outer border ─────────────────────────────────────────────────────
+
 part("Floor",
 	Vector3.new(FLOOR_SIZE, 1, FLOOR_SIZE),
 	CFrame.new(0, -0.5, 0),
-	COL_STONE, MAT_SLATE)
+	COL_STONE, MAT_STONE)
 
-part("Ceiling",
-	Vector3.new(FLOOR_SIZE, 1, FLOOR_SIZE),
-	CFrame.new(0, WALL_H + 0.5, 0),
-	COL_DARK, MAT_SMOOTH)
-
--- Walls span Y 0 → WALL_H.
-part("WallNorth",
-	Vector3.new(FLOOR_SIZE + WALL_T * 2, WALL_H, WALL_T),
-	CFrame.new(0, WALL_H / 2, -HALF),
-	COL_STONE, MAT_SMOOTH)
-part("WallSouth",
-	Vector3.new(FLOOR_SIZE + WALL_T * 2, WALL_H, WALL_T),
-	CFrame.new(0, WALL_H / 2, HALF),
-	COL_STONE, MAT_SMOOTH)
-part("WallEast",
-	Vector3.new(WALL_T, WALL_H, FLOOR_SIZE),
-	CFrame.new(HALF, WALL_H / 2, 0),
-	COL_STONE, MAT_SMOOTH)
-part("WallWest",
-	Vector3.new(WALL_T, WALL_H, FLOOR_SIZE),
-	CFrame.new(-HALF, WALL_H / 2, 0),
-	COL_STONE, MAT_SMOOTH)
+part("BorderN", Vector3.new(FLOOR_SIZE + 4, 1, 2), CFrame.new(0, 0, -HALF - 1), COL_DARK, MAT_SLATE)
+part("BorderS", Vector3.new(FLOOR_SIZE + 4, 1, 2), CFrame.new(0, 0,  HALF + 1), COL_DARK, MAT_SLATE)
+part("BorderE", Vector3.new(2, 1, FLOOR_SIZE + 4), CFrame.new( HALF + 1, 0, 0), COL_DARK, MAT_SLATE)
+part("BorderW", Vector3.new(2, 1, FLOOR_SIZE + 4), CFrame.new(-HALF - 1, 0, 0), COL_DARK, MAT_SLATE)
 
 -- ── Spawn ────────────────────────────────────────────────────────────────────
 
 local spawn       = Instance.new("SpawnLocation")
 spawn.Name        = "LobbySpawn"
 spawn.Size        = Vector3.new(8, 1, 8)
-spawn.CFrame      = CFrame.new(0, 0.5, 20)
+spawn.CFrame      = CFrame.new(0, 0.5, 15)
 spawn.Anchored    = true
 spawn.BrickColor  = COL_DARK
 spawn.Material    = MAT_SMOOTH
@@ -80,80 +88,93 @@ spawn.TeamColor   = BrickColor.new("White")
 spawn.Duration    = 0
 spawn.Parent      = room
 
--- ── Leaderboard board (north wall interior) ──────────────────────────────────
+-- ── Party circles (south edge of the plaza) ──────────────────────────────────
+-- Three large translucent green discs. Walking onto one opens the party popup
+-- (LobbyUI client) and registers the player into that circle's lobby
+-- (LobbyManager server polling). The BillboardGui above each disc shows the
+-- current player count at a glance for players standing across the plaza.
 
-local board = part("LeaderboardBoard",
-	Vector3.new(54, 14, 0.5),
-	CFrame.new(0, 8, -(HALF - 1.25)),
-	COL_BLACK, MAT_SMOOTH)
-CollectionService:AddTag(board, "LeaderboardBoard")
+local PARTY_CIRCLE_TAG = "PartyCircle"
+local COL_GREEN_GLOW   = Color3.fromRGB(40, 220, 70)
 
--- Frame around board
-part("BoardFrameTop",    Vector3.new(58, 1, 1), CFrame.new(0, 15.5, -(HALF - 1.25)), COL_DARK, MAT_SMOOTH)
-part("BoardFrameBottom", Vector3.new(58, 1, 1), CFrame.new(0,  0.5, -(HALF - 1.25)), COL_DARK, MAT_SMOOTH)
-part("BoardFrameLeft",   Vector3.new(1, 16, 1), CFrame.new(-28, 8,  -(HALF - 1.25)), COL_DARK, MAT_SMOOTH)
-part("BoardFrameRight",  Vector3.new(1, 16, 1), CFrame.new( 28, 8,  -(HALF - 1.25)), COL_DARK, MAT_SMOOTH)
-
--- ── Lobby kiosk (centre of room, facing south) ───────────────────────────────
-
-local kiosk = part("LobbyKiosk",
-	Vector3.new(8, 5, 3),
-	CFrame.new(0, 2.5, -5),
-	COL_DARK, MAT_SMOOTH)
-CollectionService:AddTag(kiosk, "LobbyKiosk")
-
--- Sign banner above kiosk
-local sign = part("KioskSign",
-	Vector3.new(8, 2, 0.4),
-	CFrame.new(0, 6.5, -5),
-	COL_RED, MAT_SMOOTH)
-
-local signGui       = Instance.new("SurfaceGui")
-signGui.Face        = Enum.NormalId.Front
-signGui.CanvasSize  = Vector2.new(400, 100)
-signGui.Parent      = sign
-
-local signLabel        = Instance.new("TextLabel")
-signLabel.Size         = UDim2.new(1, 0, 1, 0)
-signLabel.Text         = "DUNGEON PORTAL"
-signLabel.Font         = Enum.Font.GothamBold
-signLabel.TextScaled   = true
-signLabel.TextColor3   = Color3.new(1, 1, 1)
-signLabel.BackgroundTransparency = 1
-signLabel.Parent       = signGui
-
-local prompt                    = Instance.new("ProximityPrompt")
-prompt.ActionText               = "Open Lobbies"
-prompt.ObjectText               = ""
-prompt.KeyboardKeyCode          = Enum.KeyCode.E
-prompt.HoldDuration             = 0
-prompt.MaxActivationDistance    = 12
-prompt.Parent                   = kiosk
-
--- ── Wall torches ─────────────────────────────────────────────────────────────
-
-local torchSpots = {
-	Vector3.new(-HALF + 2.5, 7, -HALF / 2),
-	Vector3.new(-HALF + 2.5, 7,  HALF / 2),
-	Vector3.new( HALF - 2.5, 7, -HALF / 2),
-	Vector3.new( HALF - 2.5, 7,  HALF / 2),
-	Vector3.new(-HALF / 2,   7, -HALF + 2.5),
-	Vector3.new( HALF / 2,   7, -HALF + 2.5),
+local circlePositions = {
+	Vector3.new(-30, 0.25, 50),
+	Vector3.new(  0, 0.25, 50),
+	Vector3.new( 30, 0.25, 50),
 }
 
-for i, pos in ipairs(torchSpots) do
-	local base     = part("Torch" .. i, Vector3.new(0.6, 2, 0.6), CFrame.new(pos), BrickColor.new("Reddish brown"), MAT_SMOOTH)
-	local flame    = part("Flame" .. i, Vector3.new(0.4, 0.4, 0.4), CFrame.new(pos + Vector3.new(0, 1.4, 0)), BrickColor.new("Bright orange"), MAT_SMOOTH)
-	local light    = Instance.new("PointLight")
-	light.Brightness = 4
-	light.Color      = Color3.fromRGB(255, 150, 50)
-	light.Range      = 22
-	light.Parent     = flame
+local function createPartyCircle(index: number, pos: Vector3)
+	local disc        = Instance.new("Part")
+	disc.Name         = "PartyCircle" .. index
+	disc.Shape        = Enum.PartType.Cylinder
+	disc.Size         = Vector3.new(0.4, 12, 12)
+	disc.CFrame       = CFrame.new(pos) * CFrame.Angles(0, 0, math.rad(90))
+	disc.Anchored     = true
+	disc.CanCollide   = false
+	disc.Color        = COL_GREEN_GLOW
+	disc.Material     = Enum.Material.Neon
+	disc.Transparency = 0.55
+	disc:SetAttribute("CircleId", index)
+	CollectionService:AddTag(disc, PARTY_CIRCLE_TAG)
+	disc.Parent       = room
 
-	local fire    = Instance.new("Fire")
-	fire.Size     = 2
-	fire.Heat     = 6
-	fire.Color    = Color3.fromRGB(255, 120, 20)
-	fire.SecondaryColor = Color3.fromRGB(255, 60, 0)
-	fire.Parent   = flame
+	local glow         = Instance.new("PointLight")
+	glow.Brightness    = 2.5
+	glow.Color         = COL_GREEN_GLOW
+	glow.Range         = 20
+	glow.Parent        = disc
+
+	local anchor       = Instance.new("Part")
+	anchor.Name        = "BillboardAnchor"
+	anchor.Size        = Vector3.new(0.1, 0.1, 0.1)
+	anchor.CFrame      = CFrame.new(pos.X, 14, pos.Z)
+	anchor.Anchored    = true
+	anchor.CanCollide  = false
+	anchor.CanTouch    = false
+	anchor.CanQuery    = false
+	anchor.Transparency = 1
+	anchor.CastShadow  = false
+	anchor.Parent      = room
+
+	local billboard           = Instance.new("BillboardGui")
+	billboard.Name            = "PartyInfo"
+	billboard.Size            = UDim2.new(0, 320, 0, 170)
+	billboard.AlwaysOnTop     = true
+	billboard.LightInfluence  = 0
+	billboard.Parent          = anchor
+
+	local link    = Instance.new("ObjectValue")
+	link.Name     = "PartyInfo"
+	link.Value    = billboard
+	link.Parent   = disc
+
+	local statusLabel                  = Instance.new("TextLabel")
+	statusLabel.Name                   = "Status"
+	statusLabel.Size                   = UDim2.new(1, 0, 0.35, 0)
+	statusLabel.Position               = UDim2.new(0, 0, 0, 0)
+	statusLabel.BackgroundTransparency = 1
+	statusLabel.Text                   = "Waiting for players..."
+	statusLabel.Font                   = Enum.Font.Gotham
+	statusLabel.TextScaled             = true
+	statusLabel.TextColor3             = Color3.fromRGB(220, 220, 220)
+	statusLabel.TextStrokeColor3       = Color3.new(0, 0, 0)
+	statusLabel.TextStrokeTransparency = 0.4
+	statusLabel.Parent                 = billboard
+
+	local countLabel                  = Instance.new("TextLabel")
+	countLabel.Name                   = "Count"
+	countLabel.Size                   = UDim2.new(1, 0, 0.65, 0)
+	countLabel.Position               = UDim2.new(0, 0, 0.35, 0)
+	countLabel.BackgroundTransparency = 1
+	countLabel.Text                   = "0/2"
+	countLabel.Font                   = Enum.Font.GothamBold
+	countLabel.TextScaled             = true
+	countLabel.TextColor3             = Color3.new(1, 1, 1)
+	countLabel.TextStrokeColor3       = Color3.new(0, 0, 0)
+	countLabel.TextStrokeTransparency = 0.3
+	countLabel.Parent                 = billboard
+end
+
+for i, pos in ipairs(circlePositions) do
+	createPartyCircle(i, pos)
 end

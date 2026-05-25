@@ -1,333 +1,334 @@
 --!strict
 -- LobbyUI.client.luau (lobby place)
--- Shows a lobby panel when the player triggers the kiosk ProximityPrompt.
--- Lets the player create a lobby (1 or 2 players) or join an open one.
--- Receives LobbyList broadcasts to keep the join list current.
+-- Two distinct UI surfaces:
+--   1) Party popup — opens when the player steps into a circle, closes when they
+--      step out. Shows the dungeon name + image, player count with +/- controls,
+--      a Private checkbox, and a cancel-in-N-seconds timer.
+--   2) Banners — countdown / teleport-failed toast, and post-run results.
+-- All popup state is driven by the LobbyState remote; client never asks for state.
 
-local CollectionService = game:GetService("CollectionService")
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local player = Players.LocalPlayer
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 
-local CreateLobby  = Shared:WaitForChild("CreateLobby",  30) :: RemoteFunction
-local JoinLobby    = Shared:WaitForChild("JoinLobby",    30) :: RemoteFunction
-local LeaveLobbyEv = Shared:WaitForChild("LeaveLobby",   30) :: RemoteEvent
-local LobbyListEv  = Shared:WaitForChild("LobbyList",    30) :: RemoteEvent
--- LobbyCountdown is bound asynchronously below so we don't block the kiosk hookup
--- on a RemoteEvent that may not be created yet (it lives under Shared).
+local PartyMaxDelta      = Shared:WaitForChild("PartyMaxDelta",      30) :: RemoteEvent
+local PartyPrivateToggle = Shared:WaitForChild("PartyPrivateToggle", 30) :: RemoteEvent
+local PartyStart         = Shared:WaitForChild("PartyStart",         30) :: RemoteEvent
+local LobbyState         = Shared:WaitForChild("LobbyState",         30) :: RemoteEvent
 
--- ── GUI construction ─────────────────────────────────────────────────────────
+-- Dungeon name shown at the top of the popup. Image left blank intentionally —
+-- swap in a rbxassetid:// when an asset is ready.
+local DUNGEON_NAME    = "DUNGEON SPRINT"
+local DUNGEON_IMAGE   = ""  -- e.g. "rbxassetid://1234567890"
 
-local screenGui             = Instance.new("ScreenGui")
-screenGui.Name              = "LobbyUI"
-screenGui.ResetOnSpawn      = false
-screenGui.Enabled           = false
-screenGui.Parent            = player.PlayerGui
+-- ── Types ────────────────────────────────────────────────────────────────────
+
+type LobbyStatePayload = {
+	circleId    : number,
+	playerNames : { string },
+	count       : number,
+	max         : number,
+	maxLimit    : number,
+	private     : boolean,
+	state       : string,
+	cancelIn    : number?,
+}
+
+-- ── Party popup ──────────────────────────────────────────────────────────────
+
+local popupGui              = Instance.new("ScreenGui")
+popupGui.Name               = "PartyPopup"
+popupGui.ResetOnSpawn       = false
+popupGui.IgnoreGuiInset     = true
+popupGui.Enabled            = false
+popupGui.Parent             = player:WaitForChild("PlayerGui")
 
 local panel                 = Instance.new("Frame")
 panel.Name                  = "Panel"
-panel.Size                  = UDim2.new(0, 520, 0, 540)
-panel.Position              = UDim2.new(0.5, -260, 0.5, -270)
-panel.BackgroundColor3      = Color3.fromRGB(18, 18, 18)
+panel.AnchorPoint           = Vector2.new(0.5, 0.5)
+panel.Position              = UDim2.new(0.5, 0, 0.5, 0)
+panel.Size                  = UDim2.new(0, 460, 0, 600)
+panel.BackgroundColor3      = Color3.fromRGB(20, 20, 22)
+panel.BackgroundTransparency = 0.25
 panel.BorderSizePixel       = 0
-panel.Parent                = screenGui
+panel.Parent                = popupGui
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
 
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 8)
-corner.Parent = panel
+local stroke                = Instance.new("UIStroke")
+stroke.Thickness            = 2
+stroke.Color                = Color3.fromRGB(80, 80, 90)
+stroke.Transparency         = 0.4
+stroke.Parent               = panel
 
-local title                 = Instance.new("TextLabel")
-title.Size                  = UDim2.new(1, 0, 0, 48)
-title.Position              = UDim2.new(0, 0, 0, 0)
-title.BackgroundColor3      = Color3.fromRGB(180, 40, 30)
-title.BorderSizePixel       = 0
-title.Text                  = "DUNGEON SPRINT"
-title.Font                  = Enum.Font.GothamBold
-title.TextScaled            = true
-title.TextColor3            = Color3.new(1, 1, 1)
-title.Parent                = panel
+-- Header: image + dungeon name
+local image                 = Instance.new("ImageLabel")
+image.Name                  = "DungeonImage"
+image.Size                  = UDim2.new(0, 220, 0, 140)
+image.Position              = UDim2.new(0.5, -110, 0, 24)
+image.BackgroundColor3      = Color3.fromRGB(35, 35, 40)
+image.BackgroundTransparency = 0.2
+image.BorderSizePixel       = 0
+image.Image                 = DUNGEON_IMAGE
+image.ScaleType             = Enum.ScaleType.Fit
+image.Parent                = panel
+Instance.new("UICorner", image).CornerRadius = UDim.new(0, 8)
 
-local titleCorner = Instance.new("UICorner")
-titleCorner.CornerRadius = UDim.new(0, 8)
-titleCorner.Parent = title
+local nameLabel             = Instance.new("TextLabel")
+nameLabel.Name              = "DungeonName"
+nameLabel.Size              = UDim2.new(1, -40, 0, 40)
+nameLabel.Position          = UDim2.new(0, 20, 0, 174)
+nameLabel.BackgroundTransparency = 1
+nameLabel.Text              = DUNGEON_NAME
+nameLabel.Font              = Enum.Font.GothamBold
+nameLabel.TextScaled        = true
+nameLabel.TextColor3        = Color3.new(1, 1, 1)
+nameLabel.TextXAlignment    = Enum.TextXAlignment.Center
+nameLabel.Parent            = panel
 
-local closeBtn              = Instance.new("TextButton")
-closeBtn.Size               = UDim2.new(0, 36, 0, 36)
-closeBtn.Position           = UDim2.new(1, -42, 0, 6)
-closeBtn.BackgroundColor3   = Color3.fromRGB(60, 60, 60)
-closeBtn.BorderSizePixel    = 0
-closeBtn.Text               = "✕"
-closeBtn.Font               = Enum.Font.GothamBold
-closeBtn.TextColor3         = Color3.new(1, 1, 1)
-closeBtn.TextSize           = 18
-closeBtn.Parent             = panel
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
+-- Players section: "Players" header stacked over a [-] N [+] control row.
+local playersSection        = Instance.new("Frame")
+playersSection.Name         = "PlayersSection"
+playersSection.Size         = UDim2.new(1, -40, 0, 140)
+playersSection.Position     = UDim2.new(0, 20, 0, 226)
+playersSection.BackgroundTransparency = 1
+playersSection.Parent       = panel
 
--- ── Create section ───────────────────────────────────────────────────────────
+local playersHeader         = Instance.new("TextLabel")
+playersHeader.Name          = "PlayersHeader"
+playersHeader.Size          = UDim2.new(1, 0, 0, 40)
+playersHeader.Position      = UDim2.new(0, 0, 0, 0)
+playersHeader.BackgroundTransparency = 1
+playersHeader.Text          = "Players"
+playersHeader.Font          = Enum.Font.GothamBold
+playersHeader.TextSize      = 28
+playersHeader.TextColor3    = Color3.fromRGB(220, 220, 220)
+playersHeader.TextXAlignment = Enum.TextXAlignment.Center
+playersHeader.Parent        = playersSection
 
-local createSection         = Instance.new("Frame")
-createSection.Size          = UDim2.new(1, -24, 0, 130)
-createSection.Position      = UDim2.new(0, 12, 0, 60)
-createSection.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
-createSection.BorderSizePixel = 0
-createSection.Parent        = panel
-Instance.new("UICorner", createSection).CornerRadius = UDim.new(0, 6)
+local controlsRow           = Instance.new("Frame")
+controlsRow.Name            = "ControlsRow"
+controlsRow.Size            = UDim2.new(1, 0, 0, 80)
+controlsRow.Position        = UDim2.new(0, 0, 0, 50)
+controlsRow.BackgroundTransparency = 1
+controlsRow.Parent          = playersSection
 
-local createLabel           = Instance.new("TextLabel")
-createLabel.Size            = UDim2.new(1, -12, 0, 28)
-createLabel.Position        = UDim2.new(0, 12, 0, 8)
-createLabel.BackgroundTransparency = 1
-createLabel.Text            = "CREATE LOBBY"
-createLabel.Font            = Enum.Font.GothamBold
-createLabel.TextColor3      = Color3.fromRGB(200, 200, 200)
-createLabel.TextXAlignment  = Enum.TextXAlignment.Left
-createLabel.TextSize        = 16
-createLabel.Parent          = createSection
-
-local selectedMax = 2  -- default
-
-local function makePlayerBtn(n: number, xOff: number): TextButton
+local function makeStepBtn(name: string, text: string, xAnchor: number): TextButton
 	local btn               = Instance.new("TextButton")
-	btn.Size                = UDim2.new(0, 70, 0, 36)
-	btn.Position            = UDim2.new(0, xOff, 0, 44)
-	btn.BackgroundColor3    = n == selectedMax
-		and Color3.fromRGB(180, 40, 30)
-		or  Color3.fromRGB(50, 50, 50)
+	btn.Name                = name
+	btn.AnchorPoint         = Vector2.new(xAnchor, 0.5)
+	btn.Position            = UDim2.new(xAnchor, 0, 0.5, 0)
+	btn.Size                = UDim2.new(0, 70, 0, 70)
+	btn.BackgroundColor3    = Color3.fromRGB(45, 45, 55)
 	btn.BorderSizePixel     = 0
-	btn.Text                = n .. (n == 1 and " Player" or " Players")
-	btn.Font                = Enum.Font.Gotham
+	btn.Text                = text
+	btn.Font                = Enum.Font.GothamBold
+	btn.TextScaled          = true
 	btn.TextColor3          = Color3.new(1, 1, 1)
-	btn.TextSize            = 14
-	btn.Parent              = createSection
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+	btn.AutoButtonColor     = true
+	btn.Parent              = controlsRow
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
 	return btn
 end
 
-local btn1 = makePlayerBtn(1, 12)
-local btn2 = makePlayerBtn(2, 94)
+local minusBtn = makeStepBtn("Minus", "−", 0)
+local plusBtn  = makeStepBtn("Plus",  "+", 1)
 
-local function selectMax(n: number)
-	selectedMax = n
-	btn1.BackgroundColor3 = n == 1 and Color3.fromRGB(180, 40, 30) or Color3.fromRGB(50, 50, 50)
-	btn2.BackgroundColor3 = n == 2 and Color3.fromRGB(180, 40, 30) or Color3.fromRGB(50, 50, 50)
-end
+local countLabel            = Instance.new("TextLabel")
+countLabel.Name             = "PlayersCount"
+countLabel.AnchorPoint      = Vector2.new(0.5, 0.5)
+countLabel.Position         = UDim2.new(0.5, 0, 0.5, 0)
+countLabel.Size             = UDim2.new(0, 140, 0, 70)
+countLabel.BackgroundTransparency = 1
+countLabel.Text             = "2"
+countLabel.Font             = Enum.Font.GothamBold
+countLabel.TextScaled       = true
+countLabel.TextColor3       = Color3.new(1, 1, 1)
+countLabel.Parent           = controlsRow
 
-btn1.MouseButton1Click:Connect(function() selectMax(1) end)
-btn2.MouseButton1Click:Connect(function() selectMax(2) end)
+-- Private checkbox
+local privateRow            = Instance.new("Frame")
+privateRow.Name             = "PrivateRow"
+privateRow.Size             = UDim2.new(1, -40, 0, 40)
+privateRow.Position         = UDim2.new(0, 20, 0, 380)
+privateRow.BackgroundTransparency = 1
+privateRow.Parent           = panel
 
+local checkboxBtn           = Instance.new("TextButton")
+checkboxBtn.Name            = "Checkbox"
+checkboxBtn.AnchorPoint     = Vector2.new(0, 0.5)
+checkboxBtn.Position        = UDim2.new(0, 0, 0.5, 0)
+checkboxBtn.Size            = UDim2.new(0, 32, 0, 32)
+checkboxBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+checkboxBtn.BorderSizePixel = 0
+checkboxBtn.Text            = "✓"
+checkboxBtn.TextColor3      = Color3.fromRGB(120, 230, 130)
+checkboxBtn.Font            = Enum.Font.GothamBold
+checkboxBtn.TextScaled      = true
+checkboxBtn.AutoButtonColor = true
+checkboxBtn.Parent          = privateRow
+Instance.new("UICorner", checkboxBtn).CornerRadius = UDim.new(0, 6)
+
+local privateLabel          = Instance.new("TextLabel")
+privateLabel.Size           = UDim2.new(1, -50, 1, 0)
+privateLabel.Position       = UDim2.new(0, 44, 0, 0)
+privateLabel.BackgroundTransparency = 1
+privateLabel.Text           = "Private"
+privateLabel.Font           = Enum.Font.GothamSemibold
+privateLabel.TextSize       = 22
+privateLabel.TextColor3     = Color3.fromRGB(220, 220, 220)
+privateLabel.TextXAlignment = Enum.TextXAlignment.Left
+privateLabel.Parent         = privateRow
+
+-- Start Now button — manual start, bypasses the wait-for-full path.
 local createBtn             = Instance.new("TextButton")
-createBtn.Size              = UDim2.new(0, 140, 0, 36)
-createBtn.Position          = UDim2.new(1, -152, 0, 44)
-createBtn.BackgroundColor3  = Color3.fromRGB(50, 130, 60)
+createBtn.Name              = "StartNow"
+createBtn.Size              = UDim2.new(1, -40, 0, 56)
+createBtn.Position          = UDim2.new(0, 20, 0, 442)
+createBtn.BackgroundColor3  = Color3.fromRGB(60, 150, 80)
 createBtn.BorderSizePixel   = 0
-createBtn.Text              = "CREATE"
+createBtn.Text              = "START NOW"
 createBtn.Font              = Enum.Font.GothamBold
+createBtn.TextSize          = 22
 createBtn.TextColor3        = Color3.new(1, 1, 1)
-createBtn.TextSize          = 16
-createBtn.Parent            = createSection
-Instance.new("UICorner", createBtn).CornerRadius = UDim.new(0, 4)
+createBtn.AutoButtonColor   = true
+createBtn.Parent            = panel
+Instance.new("UICorner", createBtn).CornerRadius = UDim.new(0, 8)
 
-local statusLabel           = Instance.new("TextLabel")
-statusLabel.Size            = UDim2.new(1, -24, 0, 24)
-statusLabel.Position        = UDim2.new(0, 12, 0, 94)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Text            = ""
-statusLabel.Font            = Enum.Font.Gotham
-statusLabel.TextColor3      = Color3.fromRGB(180, 180, 180)
-statusLabel.TextXAlignment  = Enum.TextXAlignment.Left
-statusLabel.TextSize        = 13
-statusLabel.Parent          = createSection
+-- Cancel timer
+local cancelLabel           = Instance.new("TextLabel")
+cancelLabel.Name            = "CancelTimer"
+cancelLabel.Size            = UDim2.new(1, -40, 0, 36)
+cancelLabel.Position        = UDim2.new(0, 20, 1, -50)
+cancelLabel.BackgroundTransparency = 1
+cancelLabel.Text            = "Cancels in 20s"
+cancelLabel.Font            = Enum.Font.Gotham
+cancelLabel.TextSize        = 18
+cancelLabel.TextColor3      = Color3.fromRGB(180, 180, 180)
+cancelLabel.TextXAlignment  = Enum.TextXAlignment.Center
+cancelLabel.Parent          = panel
 
--- ── Open lobbies section ─────────────────────────────────────────────────────
+-- ── Popup state binding ──────────────────────────────────────────────────────
 
-local joinLabel             = Instance.new("TextLabel")
-joinLabel.Size              = UDim2.new(1, -24, 0, 28)
-joinLabel.Position          = UDim2.new(0, 12, 0, 202)
-joinLabel.BackgroundTransparency = 1
-joinLabel.Text              = "OPEN LOBBIES"
-joinLabel.Font              = Enum.Font.GothamBold
-joinLabel.TextColor3        = Color3.fromRGB(200, 200, 200)
-joinLabel.TextXAlignment    = Enum.TextXAlignment.Left
-joinLabel.TextSize          = 16
-joinLabel.Parent            = panel
+local currentCircleId: number? = nil
 
-local scrollFrame           = Instance.new("ScrollingFrame")
-scrollFrame.Size            = UDim2.new(1, -24, 0, 240)
-scrollFrame.Position        = UDim2.new(0, 12, 0, 234)
-scrollFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
-scrollFrame.BorderSizePixel = 0
-scrollFrame.ScrollBarThickness = 6
-scrollFrame.CanvasSize      = UDim2.new(1, 0, 0, 0)
-scrollFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
-scrollFrame.Parent          = panel
-Instance.new("UICorner", scrollFrame).CornerRadius = UDim.new(0, 6)
+local function applyPayload(payload: LobbyStatePayload?)
+	if not payload then
+		currentCircleId = nil
+		popupGui.Enabled = false
+		return
+	end
+	currentCircleId = payload.circleId
+	popupGui.Enabled = true
 
-local listLayout            = Instance.new("UIListLayout")
-listLayout.Padding          = UDim.new(0, 4)
-listLayout.Parent           = scrollFrame
+	countLabel.Text = tostring(payload.max)
 
-local emptyLabel            = Instance.new("TextLabel")
-emptyLabel.Size             = UDim2.new(1, -16, 0, 40)
-emptyLabel.BackgroundTransparency = 1
-emptyLabel.Text             = "No open lobbies. Create one above!"
-emptyLabel.Font             = Enum.Font.Gotham
-emptyLabel.TextColor3       = Color3.fromRGB(120, 120, 120)
-emptyLabel.TextSize         = 14
-emptyLabel.Parent           = scrollFrame
+	-- Disable +/- when out of range or below current occupancy / during countdown.
+	local atMin       = payload.max <= 1 or payload.max <= payload.count
+	local atMax       = payload.max >= payload.maxLimit
+	local locked      = payload.state == "starting"
+	minusBtn.AutoButtonColor = not (atMin or locked)
+	plusBtn.AutoButtonColor  = not (atMax or locked)
+	minusBtn.TextTransparency = (atMin or locked) and 0.5 or 0
+	plusBtn.TextTransparency  = (atMax or locked) and 0.5 or 0
 
--- ── Lobby list rendering ─────────────────────────────────────────────────────
+	-- Checkbox visual
+	checkboxBtn.Text = payload.private and "✓" or ""
 
-type LobbyData = { id: string, hostName: string, count: number, max: number }
+	-- Create Lobby button: greyed out during countdown (no double-fire).
+	createBtn.AutoButtonColor   = not locked
+	createBtn.BackgroundColor3  = locked
+		and Color3.fromRGB(45, 75, 50)
+		or  Color3.fromRGB(60, 150, 80)
+	createBtn.TextTransparency  = locked and 0.4 or 0
 
-local function clearList()
-	for _, child in ipairs(scrollFrame:GetChildren()) do
-		if child:IsA("Frame") then
-			child:Destroy()
-		end
+	-- Cancel timer
+	if payload.state == "starting" then
+		cancelLabel.Text       = "Starting..."
+		cancelLabel.TextColor3 = Color3.fromRGB(120, 230, 130)
+	elseif payload.cancelIn then
+		cancelLabel.Text       = "Cancels in " .. payload.cancelIn .. "s"
+		cancelLabel.TextColor3 = payload.cancelIn <= 5
+			and Color3.fromRGB(240, 110, 110)
+			or Color3.fromRGB(180, 180, 180)
+	else
+		cancelLabel.Text       = ""
 	end
 end
 
-local function renderList(list: { LobbyData })
-	clearList()
-	emptyLabel.Visible = #list == 0
-	for _, entry in ipairs(list) do
-		local row               = Instance.new("Frame")
-		row.Size                = UDim2.new(1, -8, 0, 48)
-		row.BackgroundColor3    = Color3.fromRGB(42, 42, 42)
-		row.BorderSizePixel     = 0
-		row.Parent              = scrollFrame
-		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
+LobbyState.OnClientEvent:Connect(function(payload: LobbyStatePayload?)
+	applyPayload(payload)
+end)
 
-		local hostTxt           = Instance.new("TextLabel")
-		hostTxt.Size            = UDim2.new(0, 260, 1, 0)
-		hostTxt.Position        = UDim2.new(0, 12, 0, 0)
-		hostTxt.BackgroundTransparency = 1
-		hostTxt.Text            = entry.hostName .. "'s Lobby"
-		hostTxt.Font            = Enum.Font.GothamBold
-		hostTxt.TextColor3      = Color3.new(1, 1, 1)
-		hostTxt.TextXAlignment  = Enum.TextXAlignment.Left
-		hostTxt.TextSize        = 14
-		hostTxt.Parent          = row
+minusBtn.MouseButton1Click:Connect(function()
+	if not currentCircleId then return end
+	PartyMaxDelta:FireServer(currentCircleId, -1)
+end)
 
-		local countTxt          = Instance.new("TextLabel")
-		countTxt.Size           = UDim2.new(0, 60, 1, 0)
-		countTxt.Position       = UDim2.new(0, 270, 0, 0)
-		countTxt.BackgroundTransparency = 1
-		countTxt.Text           = entry.count .. "/" .. entry.max
-		countTxt.Font           = Enum.Font.Gotham
-		countTxt.TextColor3     = Color3.fromRGB(160, 160, 160)
-		countTxt.TextSize       = 14
-		countTxt.Parent         = row
+plusBtn.MouseButton1Click:Connect(function()
+	if not currentCircleId then return end
+	PartyMaxDelta:FireServer(currentCircleId, 1)
+end)
 
-		local joinBtn           = Instance.new("TextButton")
-		joinBtn.Size            = UDim2.new(0, 80, 0, 30)
-		joinBtn.Position        = UDim2.new(1, -90, 0.5, -15)
-		joinBtn.BackgroundColor3= Color3.fromRGB(50, 120, 200)
-		joinBtn.BorderSizePixel = 0
-		joinBtn.Text            = "JOIN"
-		joinBtn.Font            = Enum.Font.GothamBold
-		joinBtn.TextColor3      = Color3.new(1, 1, 1)
-		joinBtn.TextSize        = 14
-		joinBtn.Parent          = row
-		Instance.new("UICorner", joinBtn).CornerRadius = UDim.new(0, 4)
+checkboxBtn.MouseButton1Click:Connect(function()
+	if not currentCircleId then return end
+	PartyPrivateToggle:FireServer(currentCircleId)
+end)
 
-		local lobbyId = entry.id
-		joinBtn.MouseButton1Click:Connect(function()
-			local result = JoinLobby:InvokeServer(lobbyId)
-			if result == true then
-				statusLabel.Text = "Joined! Waiting for players..."
-				joinBtn.BackgroundColor3 = Color3.fromRGB(80, 80, 80)
-				joinBtn.Text = "Joined"
-			elseif type(result) == "string" then
-				statusLabel.Text = "Could not join: " .. result
+createBtn.MouseButton1Click:Connect(function()
+	if not currentCircleId then return end
+	PartyStart:FireServer(currentCircleId)
+end)
+
+-- ── Banner (countdown + transient error toast) ───────────────────────────────
+
+local banner               = Instance.new("TextLabel")
+banner.Name                = "LobbyBanner"
+banner.Size                = UDim2.new(0, 360, 0, 64)
+banner.Position            = UDim2.new(0.5, -180, 0.85, -32)
+banner.BackgroundColor3    = Color3.fromRGB(0, 0, 0)
+banner.BackgroundTransparency = 0.4
+banner.BorderSizePixel     = 0
+banner.Text                = ""
+banner.Font                = Enum.Font.GothamBold
+banner.TextColor3          = Color3.new(1, 1, 1)
+banner.TextScaled          = true
+banner.Visible             = false
+banner.Parent              = player.PlayerGui
+Instance.new("UICorner", banner).CornerRadius = UDim.new(0, 8)
+
+local bannerToken = 0
+
+local function showBanner(text: string, color: Color3, autoHideAfter: number?)
+	banner.Text       = text
+	banner.TextColor3 = color
+	banner.Visible    = true
+	if autoHideAfter then
+		bannerToken += 1
+		local myToken = bannerToken
+		task.delay(autoHideAfter, function()
+			if bannerToken == myToken then
+				banner.Visible = false
 			end
 		end)
 	end
 end
 
-LobbyListEv.OnClientEvent:Connect(function(list: { LobbyData })
-	renderList(list)
-end)
-
--- ── Countdown display ─────────────────────────────────────────────────────────
-
-local countLabel            = Instance.new("TextLabel")
-countLabel.Size             = UDim2.new(0, 300, 0, 60)
-countLabel.Position         = UDim2.new(0.5, -150, 0.5, -30)
-countLabel.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-countLabel.BackgroundTransparency = 0.4
-countLabel.BorderSizePixel  = 0
-countLabel.Text             = ""
-countLabel.Font             = Enum.Font.GothamBold
-countLabel.TextColor3       = Color3.new(1, 1, 1)
-countLabel.TextScaled       = true
-countLabel.Visible          = false
-countLabel.Parent           = player.PlayerGui
-Instance.new("UICorner", countLabel).CornerRadius = UDim.new(0, 8)
-
--- Lobby countdown remote may arrive after this script starts; poll briefly.
 task.spawn(function()
 	local ev = Shared:WaitForChild("LobbyCountdown", 60) :: RemoteEvent?
 	if not ev then return end
 	ev.OnClientEvent:Connect(function(seconds: number)
-		countLabel.Text    = "Entering dungeon in " .. seconds .. "..."
-		countLabel.Visible = true
+		showBanner("Entering dungeon in " .. seconds .. "...", Color3.new(1, 1, 1), nil)
 	end)
 end)
 
--- Surfaces server-side teleport failures (ReserveServer 403, TeleportAsync error)
--- so the player sees a reason instead of the panel sitting silently after countdown.
 task.spawn(function()
 	local ev = Shared:WaitForChild("TeleportFailed", 60) :: RemoteEvent?
 	if not ev then return end
 	ev.OnClientEvent:Connect(function(reason: string)
-		countLabel.Visible = false
-		screenGui.Enabled  = true
-		statusLabel.Text   = tostring(reason)
-		statusLabel.TextColor3 = Color3.fromRGB(240, 110, 110)
+		showBanner(tostring(reason), Color3.fromRGB(240, 110, 110), 6)
 	end)
-end)
-
--- ── Create button handler ────────────────────────────────────────────────────
-
-createBtn.MouseButton1Click:Connect(function()
-	statusLabel.Text = "Creating..."
-	local result = CreateLobby:InvokeServer(selectedMax)
-	if type(result) == "string" and result ~= "already_in_lobby" then
-		statusLabel.Text = "Lobby created! Waiting for players..."
-	elseif result == "already_in_lobby" then
-		statusLabel.Text = "You are already in a lobby."
-	end
-end)
-
-closeBtn.MouseButton1Click:Connect(function()
-	screenGui.Enabled = false
-end)
-
--- ── Kiosk ProximityPrompt hook ───────────────────────────────────────────────
-
-local function hookKiosk(kiosk: BasePart)
-	local prompt = kiosk:FindFirstChildOfClass("ProximityPrompt")
-	if not prompt then return end
-	prompt.Triggered:Connect(function()
-		screenGui.Enabled = not screenGui.Enabled
-		if screenGui.Enabled then
-			statusLabel.Text = ""
-		end
-	end)
-end
-
-for _, tagged in ipairs(CollectionService:GetTagged("LobbyKiosk")) do
-	if tagged:IsA("BasePart") then
-		hookKiosk(tagged)
-	end
-end
-CollectionService:GetInstanceAddedSignal("LobbyKiosk"):Connect(function(inst)
-	if inst:IsA("BasePart") then
-		hookKiosk(inst)
-	end
 end)
 
 -- ── Run results banner ───────────────────────────────────────────────────────
@@ -374,7 +375,6 @@ resultDetail.TextXAlignment = Enum.TextXAlignment.Center
 resultDetail.Text           = ""
 resultDetail.Parent         = resultBanner
 
--- Resolve a UserId to a display name. Yields. Falls back to "Player <id>" on failure.
 local function resolveName(userId: number): string
 	if userId == player.UserId then
 		return "You"
@@ -388,7 +388,7 @@ local function resolveName(userId: number): string
 	return "Player " .. userId
 end
 
-local bannerToken = 0  -- guards auto-hide against rapid re-fires
+local resultToken = 0
 
 local function showResult(payload: RunResultPayload)
 	local seconds = payload.runTimeMs / 1000
@@ -408,10 +408,10 @@ local function showResult(payload: RunResultPayload)
 	end
 	resultBanner.Visible = true
 
-	bannerToken += 1
-	local myToken = bannerToken
+	resultToken += 1
+	local myToken = resultToken
 	task.delay(8, function()
-		if bannerToken == myToken then
+		if resultToken == myToken then
 			resultBanner.Visible = false
 		end
 	end)
@@ -425,3 +425,4 @@ if RunResultEv then
 		end
 	end)
 end
+
