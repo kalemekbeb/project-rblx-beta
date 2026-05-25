@@ -126,8 +126,12 @@ end
 -- set on every load so catalog changes (new STARTER_ITEMS) propagate to
 -- existing accounts without losing other progress.
 local function loadState(player: Player)
+	-- Idempotent: the initial Players:GetPlayers() sweep and PlayerAdded can
+	-- race for the same player; second call would silently overwrite the first.
+	if loadOk[player] ~= nil then return end
 	if not shopStore then
 		getOrCreateState(player)
+		loadOk[player] = true
 		return
 	end
 	local key  = "pshop_" .. player.UserId
@@ -135,13 +139,15 @@ local function loadState(player: Player)
 		return (shopStore :: DataStore):GetAsync(key)
 	end)
 	if not ok then
-		warn(string.format("[ShopManager] GetAsync failed for %s: %s", player.Name, tostring(data)))
+		warn(string.format("[ShopManager] GetAsync failed for %s: %s — shop progress will NOT save this session", player.Name, tostring(data)))
 		getOrCreateState(player)
+		loadOk[player] = false
 		return
 	end
 	if type(data) ~= "table" then
 		-- Never saved before; first connect.
 		getOrCreateState(player)
+		loadOk[player] = true
 		return
 	end
 	local s: PlayerShopState = {
@@ -162,10 +168,12 @@ local function loadState(player: Player)
 		end
 	end
 	state[player] = s
+	loadOk[player] = true
 end
 
 local function saveState(player: Player)
 	if not shopStore then return end
+	if not loadOk[player] then return end  -- never overwrite real data with fallback
 	local s = state[player]
 	if not s then return end
 	local key     = "pshop_" .. player.UserId
@@ -288,7 +296,35 @@ end)
 
 Players.PlayerRemoving:Connect(function(player)
 	saveState(player)
-	state[player] = nil
+	state[player]  = nil
+	loadOk[player] = nil
+end)
+
+-- Cover players already present when this script starts (rare race: the lobby
+-- place can begin running scripts after PlayerAdded has already fired for the
+-- first joiner). task.spawn each one so loads don't serialise on the script
+-- thread.
+for _, player in ipairs(Players:GetPlayers()) do
+	task.spawn(function()
+		loadState(player)
+		broadcastState(player)
+	end)
+end
+
+-- Periodic save — protects against server crashes (BindToClose only runs on a
+-- clean shutdown). DataStore budget is 1 SetAsync per 6s per key, so saving
+-- every player every ~120s is far inside budget even when nothing changed.
+local SAVE_INTERVAL = 120
+task.spawn(function()
+	while true do
+		task.wait(SAVE_INTERVAL)
+		for player, _ in pairs(state) do
+			if loadOk[player] then
+				saveState(player)
+				task.wait(0.2)  -- stagger to keep the DataStore queue shallow
+			end
+		end
+	end
 end)
 
 -- Server shutdown: save anyone still in. BindToClose has a 30s budget, so
