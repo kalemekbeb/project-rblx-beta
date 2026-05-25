@@ -128,11 +128,14 @@ local function buildShopFrame(name: string, origin: Vector3, label: string): Sho
 		Vector3.new(W + 2, 0.5, D + 2),
 		CFrame.new(origin.X, origin.Y + H + 0.5, origin.Z),
 		COL_BROWN, MAT_WOOD)
-	-- Front counter (open-facing south).
-	part(name .. "Counter",
+	-- Front counter (open-facing south). Tagged "ShopCounter" with a "ShopType"
+	-- attribute so ShopManager can find it and parent a ProximityPrompt.
+	local counter = part(name .. "Counter",
 		Vector3.new(W - 2, 3, 2),
 		CFrame.new(origin.X, origin.Y + 1.5, origin.Z + D / 2 - 1.5),
 		COL_BROWN, MAT_WOOD)
+	counter:SetAttribute("ShopType", name)
+	CollectionService:AddTag(counter, "ShopCounter")
 	-- Big rooftop sign: a wooden board with a dark trim plate behind it,
 	-- sitting along the front edge of the roof. Visible from across the plaza.
 	local signH       = 4

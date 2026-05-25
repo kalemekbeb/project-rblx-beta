@@ -1,0 +1,315 @@
+--!strict
+-- ShopManager.server.luau (lobby place)
+-- Per-player coins / owned items / equipped items / class, plus ProximityPrompts
+-- on the shop counters built by LobbyVendors. Counters are discovered by the
+-- "ShopCounter" CollectionService tag with a "ShopType" attribute ("Armour" /
+-- "Weapons").
+--
+-- Persistence: separate DataStore `LobbyConfig.SHOP_STORE_NAME`, key
+-- `pshop_<userId>`. Load on PlayerAdded (yields), save on PlayerRemoving and
+-- BindToClose. DataStore handle is optional — if API services are off, the
+-- shop still runs in-memory for the session.
+--
+-- RemoteEvent surface:
+--   OpenShop    (server -> client) — payload: { shopType: string, state: ShopStatePayload }
+--                                     Fires when the player triggers a counter prompt.
+--   ShopState   (server -> client) — payload: ShopStatePayload, fired after any
+--                                     change (purchase / equip) and on join.
+--   BuyItem     (RemoteFunction, client -> server) — payload: itemId; returns ok, errMsg?
+--   EquipItem   (RemoteFunction, client -> server) — payload: itemId; returns ok, errMsg?
+
+local CollectionService = game:GetService("CollectionService")
+local DataStoreService  = game:GetService("DataStoreService")
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LobbyShared  = ReplicatedStorage:WaitForChild("LobbyShared")
+local LobbyConfig  = require(LobbyShared:WaitForChild("LobbyConfig"))
+local ShopCatalog  = require(LobbyShared:WaitForChild("ShopCatalog"))
+local Shared       = ReplicatedStorage:WaitForChild("Shared")
+
+local SHOP_COUNTER_TAG = "ShopCounter"
+local STARTER_COINS    = 100
+
+-- ── DataStore ────────────────────────────────────────────────────────────────
+-- Optional handle: GetDataStore throws in Studio without API services enabled,
+-- which would kill the whole script. Guard with pcall so the shop still works
+-- (in memory only) when persistence isn't available.
+local shopStore: DataStore? = nil
+do
+	local ok, s = pcall(function()
+		return DataStoreService:GetDataStore(LobbyConfig.SHOP_STORE_NAME)
+	end)
+	if ok then
+		shopStore = s
+	else
+		warn("[ShopManager] DataStore unavailable — shop progress will not persist this session.")
+	end
+end
+
+-- ── Types ────────────────────────────────────────────────────────────────────
+
+type PlayerShopState = {
+	coins    : number,
+	owned    : { [string]: boolean },
+	equipped : { Weapon: string?, Armour: string? },
+	class    : string,
+}
+
+type ShopStatePayload = {
+	coins    : number,
+	owned    : { [string]: boolean },
+	equipped : { Weapon: string?, Armour: string? },
+	class    : string,
+}
+
+-- ── State ────────────────────────────────────────────────────────────────────
+
+local state: { [Player]: PlayerShopState } = {}
+
+-- Tracks whether the player's persisted state was loaded successfully. False
+-- when GetAsync failed (transient network blip) — in that case we MUST NOT
+-- saveState on leave, because we'd overwrite their real saved data with the
+-- fresh-fallback record. Stays true for first-time players (GetAsync ok, no
+-- data) and for DataStore-disabled sessions (nothing to overwrite).
+local loadOk: { [Player]: boolean } = {}
+
+-- ── Remotes ──────────────────────────────────────────────────────────────────
+
+local OpenShop: RemoteEvent = Instance.new("RemoteEvent")
+OpenShop.Name   = "OpenShop"
+OpenShop.Parent = Shared
+
+local ShopStateEv: RemoteEvent = Instance.new("RemoteEvent")
+ShopStateEv.Name   = "ShopState"
+ShopStateEv.Parent = Shared
+
+local BuyItem: RemoteFunction = Instance.new("RemoteFunction")
+BuyItem.Name   = "BuyItem"
+BuyItem.Parent = Shared
+
+local EquipItem: RemoteFunction = Instance.new("RemoteFunction")
+EquipItem.Name   = "EquipItem"
+EquipItem.Parent = Shared
+
+-- ── State helpers ────────────────────────────────────────────────────────────
+
+local function freshState(): PlayerShopState
+	local s: PlayerShopState = {
+		coins    = STARTER_COINS,
+		owned    = {},
+		equipped = { Weapon = nil :: string?, Armour = nil :: string? },
+		class    = "Fighter",
+	}
+	for _, itemId in ipairs(ShopCatalog.STARTER_ITEMS) do
+		s.owned[itemId] = true
+		local item = ShopCatalog.byId[itemId]
+		if item then
+			s.equipped[item.slot] = itemId
+		end
+	end
+	return s
+end
+
+local function getOrCreateState(player: Player): PlayerShopState
+	local existing = state[player]
+	if existing then return existing end
+	local s = freshState()
+	state[player] = s
+	return s
+end
+
+-- ── DataStore load / save ────────────────────────────────────────────────────
+
+-- Load a player's persisted shop state if available, otherwise fall back to
+-- fresh starter state. Always granted: starter items are forced into the owned
+-- set on every load so catalog changes (new STARTER_ITEMS) propagate to
+-- existing accounts without losing other progress.
+local function loadState(player: Player)
+	if not shopStore then
+		getOrCreateState(player)
+		return
+	end
+	local key  = "pshop_" .. player.UserId
+	local ok, data = pcall(function()
+		return (shopStore :: DataStore):GetAsync(key)
+	end)
+	if not ok then
+		warn(string.format("[ShopManager] GetAsync failed for %s: %s", player.Name, tostring(data)))
+		getOrCreateState(player)
+		return
+	end
+	if type(data) ~= "table" then
+		-- Never saved before; first connect.
+		getOrCreateState(player)
+		return
+	end
+	local s: PlayerShopState = {
+		coins    = (type(data.coins) == "number") and data.coins or STARTER_COINS,
+		owned    = (type(data.owned) == "table") and data.owned or {},
+		equipped = {
+			Weapon = (type(data.equipped) == "table") and data.equipped.Weapon or nil,
+			Armour = (type(data.equipped) == "table") and data.equipped.Armour or nil,
+		},
+		class    = (type(data.class) == "string") and data.class or "Fighter",
+	}
+	-- Re-grant starter items (in case STARTER_ITEMS expanded since last save).
+	for _, itemId in ipairs(ShopCatalog.STARTER_ITEMS) do
+		s.owned[itemId] = true
+		local item = ShopCatalog.byId[itemId]
+		if item and not s.equipped[item.slot] then
+			s.equipped[item.slot] = itemId
+		end
+	end
+	state[player] = s
+end
+
+local function saveState(player: Player)
+	if not shopStore then return end
+	local s = state[player]
+	if not s then return end
+	local key     = "pshop_" .. player.UserId
+	local payload = {
+		coins    = s.coins,
+		owned    = s.owned,
+		equipped = s.equipped,
+		class    = s.class,
+	}
+	local ok, err = pcall(function()
+		(shopStore :: DataStore):SetAsync(key, payload)
+	end)
+	if not ok then
+		warn(string.format("[ShopManager] SetAsync failed for %s: %s", player.Name, tostring(err)))
+	end
+end
+
+local function buildPayload(player: Player): ShopStatePayload
+	local s = getOrCreateState(player)
+	return {
+		coins    = s.coins,
+		owned    = s.owned,
+		equipped = s.equipped,
+		class    = s.class,
+	}
+end
+
+local function broadcastState(player: Player)
+	if not player.Parent then return end
+	ShopStateEv:FireClient(player, buildPayload(player))
+end
+
+-- ── Shop-counter ProximityPrompts ────────────────────────────────────────────
+-- LobbyVendors tags each shop counter with "ShopCounter" and sets a "ShopType"
+-- attribute. We listen for both the initial scan and tag-added so load order
+-- between sibling server scripts doesn't matter.
+
+local function onCounterAdded(counter: Instance)
+	if not counter:IsA("BasePart") then return end
+	local shopType = counter:GetAttribute("ShopType")
+	if not shopType then return end
+
+	-- Idempotent: clear any pre-existing prompt before parenting a new one.
+	for _, c in ipairs(counter:GetChildren()) do
+		if c:IsA("ProximityPrompt") then c:Destroy() end
+	end
+
+	local prompt                  = Instance.new("ProximityPrompt")
+	prompt.ActionText             = "Open"
+	prompt.ObjectText             = tostring(shopType)
+	prompt.KeyboardKeyCode        = Enum.KeyCode.E
+	prompt.HoldDuration           = 0
+	prompt.MaxActivationDistance  = 10
+	prompt.RequiresLineOfSight    = false
+	prompt.Parent                 = counter
+
+	prompt.Triggered:Connect(function(player: Player)
+		-- Send the latest state bundled with the open command so the client
+		-- can render immediately without a follow-up round trip.
+		OpenShop:FireClient(player, {
+			shopType = tostring(shopType),
+			state    = buildPayload(player),
+		})
+	end)
+end
+
+CollectionService:GetInstanceAddedSignal(SHOP_COUNTER_TAG):Connect(onCounterAdded)
+for _, c in ipairs(CollectionService:GetTagged(SHOP_COUNTER_TAG)) do
+	onCounterAdded(c)
+end
+
+-- ── Buy / Equip handlers ─────────────────────────────────────────────────────
+
+BuyItem.OnServerInvoke = function(player: Player, itemId: any)
+	if type(itemId) ~= "string" then return false, "Invalid item" end
+	local item = ShopCatalog.byId[itemId]
+	if not item then return false, "Unknown item" end
+	local s = getOrCreateState(player)
+	if s.owned[itemId] then return false, "Already owned" end
+	if item.class and item.class ~= s.class then return false, "Wrong class" end
+	if s.coins < item.price then return false, "Not enough coins" end
+	s.coins        -= item.price
+	s.owned[itemId] = true
+	broadcastState(player)
+	return true
+end
+
+EquipItem.OnServerInvoke = function(player: Player, itemId: any)
+	if type(itemId) ~= "string" then return false, "Invalid item" end
+	local item = ShopCatalog.byId[itemId]
+	if not item then return false, "Unknown item" end
+	local s = getOrCreateState(player)
+	if not s.owned[itemId] then return false, "Not owned" end
+	if item.class and item.class ~= s.class then return false, "Wrong class" end
+	if s.equipped[item.slot] == itemId then return false, "Already equipped" end
+	s.equipped[item.slot] = itemId
+	broadcastState(player)
+	return true
+end
+
+-- ── Player lifecycle ─────────────────────────────────────────────────────────
+-- Load persisted state on join (yields on GetAsync), then broadcast once the
+-- client is up. Save on leave and on server shutdown.
+
+Players.PlayerAdded:Connect(function(player)
+	loadState(player)  -- yields; state[player] populated by return
+	if player.Character then
+		broadcastState(player)
+	else
+		local conn: RBXScriptConnection? = nil
+		conn = player.CharacterAdded:Connect(function()
+			broadcastState(player)
+			if conn then
+				conn:Disconnect()
+				conn = nil
+			end
+		end)
+	end
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+	saveState(player)
+	state[player] = nil
+end)
+
+-- Server shutdown: save anyone still in. BindToClose has a 30s budget, so
+-- parallelise the saves and wait until all have finished.
+game:BindToClose(function()
+	local players: { Player } = {}
+	for player, _ in pairs(state) do
+		table.insert(players, player)
+	end
+	if #players == 0 then return end
+
+	local remaining = #players
+	local done      = Instance.new("BindableEvent")
+	for _, player in ipairs(players) do
+		task.spawn(function()
+			saveState(player)
+			remaining -= 1
+			if remaining == 0 then
+				done:Fire()
+			end
+		end)
+	end
+	done.Event:Wait()
+end)

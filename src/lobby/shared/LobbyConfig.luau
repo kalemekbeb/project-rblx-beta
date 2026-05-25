@@ -18,5 +18,8 @@ LobbyConfig.STATS_STORE_NAME      = "DungeonSprintStats_v1"
 LobbyConfig.BEST_TIMES_ODS        = "BestTimes_v1"
 LobbyConfig.TOTAL_RUNS_ODS        = "TotalRuns_v1"
 LobbyConfig.TOTAL_KILLS_ODS       = "TotalKills_v1"
+-- Shop progress is lobby-only; constant lives here so all DataStore names
+-- stay in one registry.
+LobbyConfig.SHOP_STORE_NAME       = "DungeonSprintShop_v1"
 
 return LobbyConfig
