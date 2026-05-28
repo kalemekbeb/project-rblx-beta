@@ -35,6 +35,7 @@ local SwordHitbox = require(script.Parent:WaitForChild("SwordHitbox"))
 local statsStore: DataStore? = nil
 local bestTimesODS: OrderedDataStore? = nil
 local totalRunsODS: OrderedDataStore? = nil
+local totalKillsODS: OrderedDataStore? = nil
 do
 	local ok1, s = pcall(function() return DataStoreService:GetDataStore("DungeonSprintStats_v1") end)
 	if ok1 then statsStore = s end
@@ -42,7 +43,9 @@ do
 	if ok2 then bestTimesODS = b end
 	local ok3, t = pcall(function() return DataStoreService:GetOrderedDataStore("TotalRuns_v1") end)
 	if ok3 then totalRunsODS = t end
-	if not (statsStore and bestTimesODS and totalRunsODS) then
+	local ok4, k = pcall(function() return DataStoreService:GetOrderedDataStore("TotalKills_v1") end)
+	if ok4 then totalKillsODS = k end
+	if not (statsStore and bestTimesODS and totalRunsODS and totalKillsODS) then
 		warn("[GameManager] DataStores unavailable — stats persistence disabled this session.")
 	end
 end
@@ -476,8 +479,13 @@ end
 -- Write run stats to DataStore for every connected player.
 -- Called async via task.spawn so it never blocks the state machine.
 -- No-ops if DataStore handles weren't available at module load (Studio without API).
-local function saveRunStats(result: RunResult)
-	if not (statsStore and bestTimesODS and totalRunsODS) then
+-- params:
+--   result      — RunResult from doRun()
+--   killsByUser — { [userId]: number } captured synchronously in announceResult
+--                 (the next run's resetKills() would otherwise zero them out
+--                 before this async writer finishes).
+local function saveRunStats(result: RunResult, killsByUser: { [number]: number })
+	if not (statsStore and bestTimesODS and totalRunsODS and totalKillsODS) then
 		return
 	end
 	local runMs = math.floor(result.runTime * 1000)
@@ -485,12 +493,14 @@ local function saveRunStats(result: RunResult)
 	for _, player in ipairs(Players:GetPlayers()) do
 		local userId = player.UserId
 		local key    = "pstats_" .. userId
+		local kills  = killsByUser[userId] or 0
 
 		pcall(function()
 			-- Merge into existing record.
 			(statsStore :: DataStore):UpdateAsync(key, function(old)
 				local data = (type(old) == "table") and old or { totalRuns = 0, totalKills = 0 }
-				data.totalRuns = (data.totalRuns or 0) + 1
+				data.totalRuns  = (data.totalRuns  or 0) + 1
+				data.totalKills = (data.totalKills or 0) + kills
 
 				if result.won and result.winner == player then
 					if data.bestTime == nil or runMs < data.bestTime then
@@ -508,6 +518,16 @@ local function saveRunStats(result: RunResult)
 					return (ok and type(v) == "number" and v or 0) + 1
 				end)())
 		end)
+
+		if kills > 0 then
+			pcall(function()
+				(totalKillsODS :: OrderedDataStore):SetAsync(tostring(userId),
+					(function()
+						local ok, v = pcall(function() return (totalKillsODS :: OrderedDataStore):GetAsync(tostring(userId)) end)
+						return (ok and type(v) == "number" and v or 0) + kills
+					end)())
+			end)
+		end
 
 		if result.won and result.winner == player then
 			pcall(function()
@@ -548,7 +568,14 @@ local function announceResult(result: RunResult)
 		})
 	end
 
-	task.spawn(saveRunStats, result)
+	-- Snapshot kills now (synchronously) because the next run's resetKills()
+	-- can fire before the async DataStore writer below finishes.
+	local killsByUser: { [number]: number } = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		killsByUser[player.UserId] = SwordHitbox.getKills(player)
+	end
+
+	task.spawn(saveRunStats, result, killsByUser)
 end
 
 --==========================================================

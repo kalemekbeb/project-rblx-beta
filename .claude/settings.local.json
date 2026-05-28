@@ -26,7 +26,20 @@
       "Bash(rojo --version)",
       "Bash(rojo build *)",
       "Bash(where selene *)",
-      "Bash(rojo serve *)"
+      "Bash(rojo serve *)",
+      "Bash(claude mcp *)",
+      "Bash(C:/Users/Kalef/.local/bin/uvx.exe *)",
+      "WebFetch(domain:github.com)",
+      "PowerShell(uv --version)",
+      "PowerShell(Get-ChildItem \"$env:APPDATA\\\\Claude\\\\claude_desktop_config.json\" -ErrorAction SilentlyContinue | Select-Object FullName)",
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "PowerShell($addonPath = \"$env:USERPROFILE\\\\Downloads\\\\blender_mcp_addon.py\"; Invoke-WebRequest -Uri \"https://raw.githubusercontent.com/ahujasid/blender-mcp/main/addon.py\" -OutFile $addonPath; if \\(Test-Path $addonPath\\) { \"Downloaded to: $addonPath\"; \"Size: $\\(\\(Get-Item $addonPath\\).Length\\) bytes\" } else { \"Download failed\" })",
+      "mcp__Blender__get_objects_summary",
+      "mcp__Blender__get_blendfile_summary_path_info",
+      "WebFetch(domain:www.blender.org)",
+      "PowerShell(Get-Content \"$env:USERPROFILE\\\\.claude\\\\settings.json\" -ErrorAction SilentlyContinue; Get-Content \"$env:USERPROFILE\\\\.claude\\\\settings.local.json\" -ErrorAction SilentlyContinue)",
+      "PowerShell(claude mcp add blender -- C:/Users/Kalef/.local/bin/uvx.exe blender-mcp)",
+      "mcp__Blender__execute_blender_code"
     ]
   }
 }

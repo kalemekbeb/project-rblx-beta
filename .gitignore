@@ -1,8 +1,12 @@
 # Project place files (Rojo build outputs)
 /*.rbxlx
+/*.rbxl
 
 # Roblox Studio lock files
 /*.rbxlx.lock
 /*.rbxl.lock
+
+# Editor settings
+.vscode/
 
 sourcemap.json
