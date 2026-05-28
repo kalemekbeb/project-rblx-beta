@@ -45,6 +45,8 @@ local function createSword(stats: WeaponStats): Tool
 	tool:SetAttribute("DamageMultiplier",   stats.damage)
 	tool:SetAttribute("ReachMultiplier",    stats.reach)
 	tool:SetAttribute("CooldownMultiplier", stats.cooldown)
+	-- SwordClient reads this to pick the right first-person attack animation.
+	tool:SetAttribute("AttackStyle",        stats.attackStyle or "swing")
 
 	-- Handle Part holds the SpecialMesh — Part transparency applies to the mesh too,
 	-- so this must stay visible. Color/Material here tint the mesh.
@@ -60,8 +62,9 @@ local function createSword(stats: WeaponStats): Tool
 
 	local mesh = Instance.new("SpecialMesh")
 	mesh.MeshType = Enum.MeshType.FileMesh
-	mesh.MeshId   = "rbxassetid://85189930607665"
-	mesh.Scale    = Vector3.new(0.1, 0.1, 0.1)
+	-- Use per-weapon mesh if defined, otherwise fall back to the default sword.
+	mesh.MeshId   = if stats.meshId then stats.meshId else "rbxassetid://85189930607665"
+	mesh.Scale    = if stats.meshScale then stats.meshScale else Vector3.new(0.1, 0.1, 0.1)
 	mesh.Parent   = handle
 
 	-- Three invisible hit-segment Parts welded along the blade length.
