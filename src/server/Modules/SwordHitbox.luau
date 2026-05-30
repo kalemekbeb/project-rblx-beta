@@ -31,6 +31,12 @@ local SwordHitbox = {}
 -- so dropping and re-equipping the sword cannot reset the swing cooldown.
 local lastSwingTime: { [Player]: number } = {}
 
+-- Per-Player combo step for combo weapons (greatsword). 1 = the next swing
+-- chains into the heavy 2nd hit if it lands inside the combo window; 0 = the
+-- next swing starts a fresh combo (plain Attack 1). Measured against
+-- lastSwingTime so the window matches the client's mirror exactly.
+local comboStep: { [Player]: number } = {}
+
 -- Per-run kill count (NPC kills only — co-op players never count). Cleared by
 -- GameManager between runs via SwordHitbox.resetKills().
 local killsByPlayer: { [Player]: number } = {}
@@ -160,15 +166,18 @@ end
 -- if the player un-equips, dies, or the tool is destroyed mid-swing.
 -- Per-weapon damage/reach multipliers are baked onto the Tool by SwordGiver —
 -- defaults to 1.0 for swords that lack them.
--- params: attacker, tool
+-- `swingDamageMult` is an extra per-swing multiplier (1 for a normal swing, the
+-- weapon's Attack2Damage for the combo payoff hit) applied on top of the
+-- weapon's base damage multiplier.
+-- params: attacker, tool, swingDamageMult
 -- returns: nothing
-local function runSwing(attacker: Player, tool: Tool)
+local function runSwing(attacker: Player, tool: Tool, swingDamageMult: number)
 	local attackerChar = attacker.Character
 	if not attackerChar then
 		return
 	end
 
-	local weaponDamageMult = readMult(tool, "DamageMultiplier", 1)
+	local weaponDamageMult = readMult(tool, "DamageMultiplier", 1) * swingDamageMult
 	local weaponReachMult  = readMult(tool, "ReachMultiplier", 1)
 	local maxReach         = Config.SWORD.SEGMENT_RAY_LENGTH * weaponReachMult
 
@@ -253,19 +262,40 @@ local function onSwingRequested(player: Player)
 		return
 	end
 
-	local now = os.clock()
+	local now  = os.clock()
 	local last = lastSwingTime[player] or -math.huge
-	-- Cooldown is keyed by Player, not Tool: dropping and re-equipping the sword
-	-- intentionally does NOT reset cooldown. Stops an exploiter from spamming
-	-- equip/unequip to bypass the swing-rate cap.
-	local cooldown = Config.SWORD.SWING_COOLDOWN * readMult(tool, "CooldownMultiplier", 1)
-	if now - last < cooldown then
-		return
+	local cooldown    = Config.SWORD.SWING_COOLDOWN * readMult(tool, "CooldownMultiplier", 1)
+	local comboWindow = readMult(tool, "ComboWindow", 0)
+
+	-- Combo resolution (combo weapons only). The heavy Attack 2 is a valid chain
+	-- when the previous swing was Attack 1 and this one lands inside the combo
+	-- window. A valid finisher bypasses the normal swing cooldown — the chain is
+	-- meant to flow faster than the cooldown — but it still can't be spammed:
+	-- it requires a preceding Attack 1 and resets the combo afterward, so DPS is
+	-- bounded by Attack 1's cooldown either way. Anything else is a normal swing
+	-- and must respect the cooldown.
+	local swingDamageMult = 1
+	local isComboFinisher = comboWindow > 0
+		and comboStep[player] == 1
+		and (now - last) <= comboWindow
+
+	if isComboFinisher then
+		swingDamageMult  = readMult(tool, "Attack2Damage", 1)
+		comboStep[player] = 0  -- payoff spent; next swing starts a fresh combo
+	else
+		-- Cooldown is keyed by Player, not Tool: dropping and re-equipping the
+		-- sword intentionally does NOT reset cooldown. Stops an exploiter from
+		-- spamming equip/unequip to bypass the swing-rate cap.
+		if now - last < cooldown then
+			return
+		end
+		comboStep[player] = (comboWindow > 0) and 1 or 0  -- Attack 1 arms the combo
 	end
+
 	lastSwingTime[player] = now
 
-	print(string.format("[SwordHitbox] %s swings (tool=%s)", player.Name, tool.Name))
-	task.spawn(runSwing, player, tool)
+	print(string.format("[SwordHitbox] %s swings (tool=%s, dmgx=%.2f)", player.Name, tool.Name, swingDamageMult))
+	task.spawn(runSwing, player, tool, swingDamageMult)
 end
 
 -- Read the per-run kill count for `player`. Returns 0 if no kills recorded.
@@ -298,6 +328,7 @@ function SwordHitbox.init()
 	Players.PlayerRemoving:Connect(function(player)
 		lastSwingTime[player] = nil
 		killsByPlayer[player] = nil
+		comboStep[player]     = nil
 	end)
 end
 

@@ -35,6 +35,11 @@ type Equipped = { Weapon: string?, Armour: string? }
 
 local PlayerLoadout = {}
 
+-- TESTING: force this weapon id for every player, overriding lobby loadout and
+-- starter fallback. Lets you playtest a weapon directly in the dungeon without
+-- buying/equipping it in the lobby first. Set back to nil before production.
+local TEST_FORCE_WEAPON: string? = "greatsword"
+
 local equippedByPlayer: { [Player]: Equipped } = {}
 local initialized = false
 
@@ -55,21 +60,29 @@ end
 -- LobbyManager.startGame and produce an Equipped record. Falls back to starter
 -- items so a player joining without teleport context still gets a working sword.
 local function resolveEquipped(player: Player): Equipped
+	local result: Equipped? = nil
 	local joinData = player:GetJoinData()
 	local td       = joinData and joinData.TeleportData
 	if type(td) == "table" and type(td.equipped) == "table" then
 		local mine = td.equipped[tostring(player.UserId)]
 		if type(mine) == "table" then
-			return {
+			result = {
 				Weapon = (type(mine.Weapon) == "string") and mine.Weapon or starterFor("Weapon"),
 				Armour = (type(mine.Armour) == "string") and mine.Armour or starterFor("Armour"),
 			}
 		end
 	end
-	return {
-		Weapon = starterFor("Weapon"),
-		Armour = starterFor("Armour"),
-	}
+	if not result then
+		result = {
+			Weapon = starterFor("Weapon"),
+			Armour = starterFor("Armour"),
+		}
+	end
+	-- TESTING override (see TEST_FORCE_WEAPON at top of file).
+	if TEST_FORCE_WEAPON then
+		result.Weapon = TEST_FORCE_WEAPON
+	end
+	return result
 end
 
 -- Return the cached Equipped record for `player`. Populates from JoinData on

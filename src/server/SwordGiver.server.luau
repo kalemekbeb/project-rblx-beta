@@ -36,10 +36,15 @@ local function createSword(stats: WeaponStats): Tool
 	-- 90° around its +Y (blade axis) so the flat faces left/right and the edge
 	-- faces forward — standard sword grip. GripPos is at origin so the hand grips
 	-- exactly at the bottom of the mesh hilt (mesh y=0).
-	tool.GripPos     = Vector3.new(-0.5, -1.75, 0)
-	tool.GripForward = Vector3.new(-1, 0, 0)
-	tool.GripRight   = Vector3.new(0, 0, -1)
-	tool.GripUp      = Vector3.new(0, 1, 0)
+	if stats.grip then
+		-- Per-weapon grip override (e.g. greatsword's downward tilt).
+		tool.Grip = stats.grip
+	else
+		tool.GripPos     = Vector3.new(-0.5, -1.75, 0)
+		tool.GripForward = Vector3.new(-1, 0, 0)
+		tool.GripRight   = Vector3.new(0, 0, -1)
+		tool.GripUp      = Vector3.new(0, 1, 0)
+	end
 
 	-- SwordHitbox reads these to derive per-swing damage / reach / cooldown.
 	tool:SetAttribute("DamageMultiplier",   stats.damage)
@@ -47,6 +52,10 @@ local function createSword(stats: WeaponStats): Tool
 	tool:SetAttribute("CooldownMultiplier", stats.cooldown)
 	-- SwordClient reads this to pick the right first-person attack animation.
 	tool:SetAttribute("AttackStyle",        stats.attackStyle or "swing")
+	-- Combo (greatsword): SwordHitbox reads these to chain a heavier 2nd hit.
+	-- 0 window = no combo, so non-combo weapons are unaffected.
+	tool:SetAttribute("ComboWindow",        stats.comboWindow or 0)
+	tool:SetAttribute("Attack2Damage",      stats.attack2Damage or 1)
 
 	-- Handle Part holds the SpecialMesh — Part transparency applies to the mesh too,
 	-- so this must stay visible. Color/Material here tint the mesh.
@@ -76,6 +85,7 @@ local function createSword(stats: WeaponStats): Tool
 		{ name = "TipSegment",  segType = "tip",  yOffset = 4.1 },
 	}
 
+	local segByType: { [string]: Part } = {}
 	for _, def in ipairs(segDefs) do
 		local seg = Instance.new("Part")
 		seg.Name = def.name
@@ -85,12 +95,48 @@ local function createSword(stats: WeaponStats): Tool
 		seg:SetAttribute(SEGMENT_TYPE_ATTR, def.segType)
 		CollectionService:AddTag(seg, HIT_SEGMENT_TAG)
 		seg.Parent = tool
+		segByType[def.segType] = seg
 
 		local weld = Instance.new("Weld")
 		weld.Part0 = handle
 		weld.Part1 = seg
 		weld.C0 = CFrame.new(0, def.yOffset, 0)
 		weld.Parent = handle
+	end
+
+	-- Third-person blade trail for the greatsword (co-op partners see the streak).
+	-- Anchored between the tip and mid segments so the ribbon lives in the upper
+	-- blade and tapers to nothing at the handle. Always enabled but short-lived,
+	-- so it only streaks visibly when the blade is moving fast (i.e. mid-swing).
+	if (stats.attackStyle or "swing") == "greatsword" and segByType.tip and segByType.mid then
+		local a0 = Instance.new("Attachment")
+		a0.Name = "TrailTip"
+		a0.Parent = segByType.tip
+		local a1 = Instance.new("Attachment")
+		a1.Name = "TrailMid"
+		a1.Parent = segByType.mid
+
+		local trail = Instance.new("Trail")
+		trail.Name        = "BladeTrail"
+		trail.Attachment0 = a0
+		trail.Attachment1 = a1
+		trail.Lifetime    = 0.18           -- short: only fast motion leaves a streak
+		trail.MinLength    = 0.05
+		trail.FaceCamera  = true
+		trail.LightEmission = 0.6
+		trail.LightInfluence = 0
+		trail.Color = ColorSequence.new(Color3.fromRGB(220, 230, 255), Color3.fromRGB(150, 170, 210))
+		-- Comet taper: full at the leading (blade) edge, thinning to nothing as it ages.
+		trail.WidthScale = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.0),
+			NumberSequenceKeypoint.new(0.4, 0.55),
+			NumberSequenceKeypoint.new(1, 0.0),
+		})
+		trail.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.25),
+			NumberSequenceKeypoint.new(1, 1.0),
+		})
+		trail.Parent = handle
 	end
 
 	return tool

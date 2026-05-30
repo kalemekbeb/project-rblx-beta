@@ -17,6 +17,7 @@ local PartyMaxDelta      = Shared:WaitForChild("PartyMaxDelta",      30) :: Remo
 local PartyPrivateToggle = Shared:WaitForChild("PartyPrivateToggle", 30) :: RemoteEvent
 local PartyStart         = Shared:WaitForChild("PartyStart",         30) :: RemoteEvent
 local LobbyState         = Shared:WaitForChild("LobbyState",         30) :: RemoteEvent
+local RequestShop        = Shared:WaitForChild("RequestShop",        30) :: RemoteEvent
 
 -- Dungeon name shown at the top of the popup. Image left blank intentionally —
 -- swap in a rbxassetid:// when an asset is ready.
@@ -431,6 +432,90 @@ if RunResultEv then
 		if type(payload) == "table" and payload.fromDungeon then
 			showResult(payload)
 		end
+	end)
+end
+
+-- ── Lobby sidebar ───────────────────────────────────────────────────────────
+-- Vertical stack of buttons on the left edge. Clicking a shop button fires
+-- RequestShop — the server teleports the character and opens the shop UI.
+
+local sidebarGui            = Instance.new("ScreenGui")
+sidebarGui.Name             = "LobbySidebar"
+sidebarGui.ResetOnSpawn     = false
+sidebarGui.IgnoreGuiInset   = true
+sidebarGui.Parent           = player:WaitForChild("PlayerGui")
+
+local sidebar               = Instance.new("Frame")
+sidebar.Name                = "Sidebar"
+sidebar.AnchorPoint         = Vector2.new(0, 0.5)
+sidebar.Position            = UDim2.new(0, 12, 0.5, 0)
+sidebar.Size                = UDim2.new(0, 64, 0, 148)
+sidebar.BackgroundTransparency = 1
+sidebar.Parent              = sidebarGui
+
+local sidebarLayout         = Instance.new("UIListLayout")
+sidebarLayout.Padding       = UDim.new(0, 12)
+sidebarLayout.SortOrder     = Enum.SortOrder.LayoutOrder
+sidebarLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+sidebarLayout.Parent        = sidebar
+
+type SidebarEntry = { label: string, icon: string, shopType: string }
+
+type SidebarEntry = { label: string, icon: string, shopType: string, accent: Color3 }
+
+local sidebarButtons: { SidebarEntry } = {
+	{ label = "Weapons", icon = "\u{2694}", shopType = "Weapons", accent = Color3.fromRGB(200, 160, 60)  },
+	{ label = "Armour",  icon = "\u{1F6E1}", shopType = "Armour",  accent = Color3.fromRGB(185, 145, 55) },
+}
+
+for i, entry in ipairs(sidebarButtons) do
+	local btn               = Instance.new("TextButton")
+	btn.Name                = entry.label
+	btn.Size                = UDim2.new(0, 64, 0, 64)
+	btn.LayoutOrder         = i
+	btn.BackgroundColor3    = Color3.fromRGB(45, 35, 18)
+	btn.BackgroundTransparency = 0.05
+	btn.BorderSizePixel     = 0
+	btn.AutoButtonColor     = true
+	btn.Parent              = sidebar
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 12)
+
+	local btnStroke         = Instance.new("UIStroke")
+	btnStroke.Thickness     = 2
+	btnStroke.Color         = entry.accent
+	btnStroke.Transparency  = 0.25
+	btnStroke.Parent        = btn
+
+	local grad              = Instance.new("UIGradient")
+	grad.Color              = ColorSequence.new(
+		Color3.fromRGB(55, 42, 20),
+		Color3.fromRGB(35, 28, 14)
+	)
+	grad.Rotation           = 90
+	grad.Parent             = btn
+
+	local iconLabel         = Instance.new("TextLabel")
+	iconLabel.Size          = UDim2.new(1, 0, 0, 34)
+	iconLabel.Position      = UDim2.new(0, 0, 0, 4)
+	iconLabel.BackgroundTransparency = 1
+	iconLabel.Text          = entry.icon
+	iconLabel.Font          = Enum.Font.GothamBold
+	iconLabel.TextSize      = 26
+	iconLabel.TextColor3    = entry.accent
+	iconLabel.Parent        = btn
+
+	local textLabel         = Instance.new("TextLabel")
+	textLabel.Size          = UDim2.new(1, 0, 0, 18)
+	textLabel.Position      = UDim2.new(0, 0, 1, -22)
+	textLabel.BackgroundTransparency = 1
+	textLabel.Text          = entry.label
+	textLabel.Font          = Enum.Font.GothamBold
+	textLabel.TextSize      = 10
+	textLabel.TextColor3    = Color3.fromRGB(230, 210, 160)
+	textLabel.Parent        = btn
+
+	btn.MouseButton1Click:Connect(function()
+		RequestShop:FireServer(entry.shopType)
 	end)
 end
 

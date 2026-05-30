@@ -158,6 +158,10 @@ listLayout.Parent             = itemList
 
 -- ── Row builder ──────────────────────────────────────────────────────────────
 
+local THUMB_SIZE  = 56
+local THUMB_PAD   = 8
+local TEXT_LEFT   = THUMB_PAD + THUMB_SIZE + 10
+
 local function makeItemRow(item: ShopCatalog.ShopItem, st: ShopStatePayload, order: number)
 	local row                  = Instance.new("Frame")
 	row.Name                   = "Row_" .. item.id
@@ -168,9 +172,38 @@ local function makeItemRow(item: ShopCatalog.ShopItem, st: ShopStatePayload, ord
 	row.Parent                 = itemList
 	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
 
+	-- Thumbnail / placeholder icon
+	local thumbFrame                  = Instance.new("Frame")
+	thumbFrame.Name                   = "Thumb"
+	thumbFrame.Size                   = UDim2.new(0, THUMB_SIZE, 0, THUMB_SIZE)
+	thumbFrame.Position               = UDim2.new(0, THUMB_PAD, 0.5, -THUMB_SIZE / 2)
+	thumbFrame.BackgroundColor3       = Color3.fromRGB(24, 24, 32)
+	thumbFrame.BorderSizePixel        = 0
+	thumbFrame.Parent                 = row
+	Instance.new("UICorner", thumbFrame).CornerRadius = UDim.new(0, 6)
+
+	if item.thumbnailId and item.thumbnailId ~= "" then
+		local img                  = Instance.new("ImageLabel")
+		img.Size                   = UDim2.new(1, -4, 1, -4)
+		img.Position               = UDim2.new(0, 2, 0, 2)
+		img.BackgroundTransparency = 1
+		img.Image                  = item.thumbnailId
+		img.ScaleType              = Enum.ScaleType.Fit
+		img.Parent                 = thumbFrame
+	else
+		local placeholder              = Instance.new("TextLabel")
+		placeholder.Size               = UDim2.new(1, 0, 1, 0)
+		placeholder.BackgroundTransparency = 1
+		placeholder.Text               = item.slot == "Weapon" and "\u{2694}" or "\u{1F6E1}"
+		placeholder.Font               = Enum.Font.GothamBold
+		placeholder.TextSize           = 24
+		placeholder.TextColor3         = Color3.fromRGB(90, 90, 110)
+		placeholder.Parent             = thumbFrame
+	end
+
 	local nameLabel              = Instance.new("TextLabel")
-	nameLabel.Size               = UDim2.new(0.55, 0, 0, 28)
-	nameLabel.Position           = UDim2.new(0, 14, 0, 8)
+	nameLabel.Size               = UDim2.new(0.45, 0, 0, 28)
+	nameLabel.Position           = UDim2.new(0, TEXT_LEFT, 0, 8)
 	nameLabel.BackgroundTransparency = 1
 	nameLabel.Text               = item.name
 	nameLabel.Font               = Enum.Font.GothamBold
@@ -180,8 +213,8 @@ local function makeItemRow(item: ShopCatalog.ShopItem, st: ShopStatePayload, ord
 	nameLabel.Parent             = row
 
 	local descLabel              = Instance.new("TextLabel")
-	descLabel.Size               = UDim2.new(0.55, 0, 0, 22)
-	descLabel.Position           = UDim2.new(0, 14, 0, 38)
+	descLabel.Size               = UDim2.new(0.45, 0, 0, 22)
+	descLabel.Position           = UDim2.new(0, TEXT_LEFT, 0, 38)
 	descLabel.BackgroundTransparency = 1
 	descLabel.Text               = item.description
 	descLabel.Font               = Enum.Font.Gotham

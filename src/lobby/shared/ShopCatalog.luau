@@ -18,8 +18,14 @@ export type WeaponStats = {
 	cooldown: number, -- multiplier against Config.SWORD.SWING_COOLDOWN (lower = faster)
 	color: Color3, -- handle tint
 	meshId: string?, -- optional per-weapon mesh asset ID (nil = default sword mesh)
-	meshScale: Vector3?, -- optional per-weapon mesh scale (nil = default 0.1,0.1,0.1)
-	attackStyle: string?, -- "swing" (default) or "jab" for thrusting weapons
+	meshScale: Vector3?, -- optional per-weapon THIRD-PERSON mesh scale (nil = default 0.1,0.1,0.1)
+	grip: CFrame?, -- optional per-weapon Tool.Grip (nil = default upright sword grip in SwordGiver)
+	attackStyle: string?, -- "swing" (default), "jab" (thrust), or "greatsword" (heavy 2-hit combo)
+	-- Combo (greatsword): chain a 2nd, heavier hit when the player attacks again
+	-- within `comboWindow` seconds of the first. Server-authoritative; the client
+	-- mirrors the same window to pick the matching animation.
+	comboWindow: number?, -- seconds the combo stays open (nil/0 = no combo)
+	attack2Damage: number?, -- damage multiplier applied to the combo's 2nd hit (the payoff slam)
 }
 
 -- Per-armour stats consumed by PlayerLoadout in the dungeon.
@@ -38,6 +44,7 @@ export type ShopItem = {
 	class: string?, -- nil = available to every class
 	weaponStats: WeaponStats?, -- present when slot == "Weapon"
 	armourStats: ArmourStats?, -- present when slot == "Armour"
+	thumbnailId: string?, -- rbxassetid:// for shop UI thumbnail (nil = placeholder)
 }
 
 ShopCatalog.WEAPONS = {
@@ -48,6 +55,7 @@ ShopCatalog.WEAPONS = {
 		price = 0,
 		slot = "Weapon",
 		class = "Fighter",
+		thumbnailId = "rbxassetid://138186040210562",
 		weaponStats = { damage = 1.00, reach = 1.00, cooldown = 1.00, color = Color3.fromRGB(170, 175, 185) },
 	},
 	{
@@ -62,11 +70,35 @@ ShopCatalog.WEAPONS = {
 	{
 		id = "greatsword",
 		name = "Greatsword",
-		description = "Slow swings, heavy damage.",
-		price = 350,
+		description = "Heavy 2-hit combo: overhead spin into a crushing slam.",
+		price = 300,
 		slot = "Weapon",
 		class = "Fighter",
-		weaponStats = { damage = 1.90, reach = 1.30, cooldown = 1.55, color = Color3.fromRGB(110, 115, 125) },
+		thumbnailId = "rbxassetid://121088903171929",
+		weaponStats = {
+			damage = 1.90,
+			reach = 1.30,
+			cooldown = 1.55,
+			color = Color3.fromRGB(110, 115, 125),
+			-- Greatsword mesh (Blender export, uploaded via Asset Manager). This mesh
+			-- imports small, so it needs a far larger scale than the default sword (0.1).
+			-- meshScale here drives ONLY the third-person Tool size; the first-person
+			-- viewmodel size is set separately by GREATSWORD_VM_SCALE in SwordClient.
+			meshId = "rbxassetid://79718010570479",
+			meshScale = Vector3.new(1.4, 1.4, 1.4),
+			-- Third-person grip: blade hangs DOWN and BEHIND (toward the butt). The
+			-- -140° (vs +140°) keeps the same downward steepness but inverts the
+			-- front/back direction so the tip points behind, not out in front.
+			grip = CFrame.Angles(0, math.rad(180), 0)
+				* CFrame.fromMatrix(
+					Vector3.new(-0.5, -1.2, 0.4),
+					Vector3.new(0, 0, -1),
+					Vector3.new(0, 1, 0)
+				) * CFrame.Angles(math.rad(-140), 0, 0),
+			attackStyle = "greatsword",
+			comboWindow = 2.0,
+			attack2Damage = 1.7,
+		},
 	},
 	{
 		id = "dagger",
@@ -93,6 +125,7 @@ ShopCatalog.WEAPONS = {
 		price = 120,
 		slot = "Weapon",
 		class = "Fighter",
+		thumbnailId = "rbxassetid://117042955257953",
 		weaponStats = {
 			damage = 0.70,
 			reach = 0.75,

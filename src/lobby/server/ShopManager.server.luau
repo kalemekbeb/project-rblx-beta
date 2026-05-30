@@ -30,7 +30,7 @@ local ShopCatalog  = require(LobbyShared:WaitForChild("ShopCatalog"))
 local Shared       = ReplicatedStorage:WaitForChild("Shared")
 
 local SHOP_COUNTER_TAG = "ShopCounter"
-local STARTER_COINS    = 100
+local STARTER_COINS    = 5000  -- TESTING: bumped from 100 for shop testing; revert to 100 before production
 
 -- ── DataStore ────────────────────────────────────────────────────────────────
 -- Optional handle: GetDataStore throws in Studio without API services enabled,
@@ -92,6 +92,10 @@ BuyItem.Parent = Shared
 local EquipItem: RemoteFunction = Instance.new("RemoteFunction")
 EquipItem.Name   = "EquipItem"
 EquipItem.Parent = Shared
+
+local RequestShop: RemoteEvent = Instance.new("RemoteEvent")
+RequestShop.Name   = "RequestShop"
+RequestShop.Parent = Shared
 
 -- Server-only BindableFunction so sibling scripts (notably LobbyManager) can
 -- read a player's equipped loadout without a roundtrip through Shared/Players.
@@ -289,6 +293,36 @@ CollectionService:GetInstanceAddedSignal(SHOP_COUNTER_TAG):Connect(onCounterAdde
 for _, c in ipairs(CollectionService:GetTagged(SHOP_COUNTER_TAG)) do
 	onCounterAdded(c)
 end
+
+-- ── RequestShop (sidebar button) ────────────────────────────────────────────
+-- Client fires with shopType. Server teleports the character in front of the
+-- matching counter and fires OpenShop exactly like a ProximityPrompt trigger.
+
+local SHOP_TELEPORT_POSITIONS: { [string]: CFrame } = {
+	-- Stand 5 studs south of the counter, facing north toward it.
+	-- Armour origin (-35, 0, -35), counter Z = -29.5
+	Armour  = CFrame.new(-35, 3, -24.5) * CFrame.Angles(0, math.rad(180), 0),
+	-- Weapons origin (35, 0, -35), counter Z = -29.5
+	Weapons = CFrame.new(35, 3, -24.5)  * CFrame.Angles(0, math.rad(180), 0),
+}
+
+RequestShop.OnServerEvent:Connect(function(player: Player, shopType: any)
+	if type(shopType) ~= "string" then return end
+	local targetCF = SHOP_TELEPORT_POSITIONS[shopType]
+	if not targetCF then return end
+
+	local character = player.Character
+	if not character then return end
+	local rootPart = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not rootPart then return end
+
+	rootPart.CFrame = targetCF
+
+	OpenShop:FireClient(player, {
+		shopType = shopType,
+		state    = buildPayload(player),
+	})
+end)
 
 -- ── Buy / Equip handlers ─────────────────────────────────────────────────────
 
