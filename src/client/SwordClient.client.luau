@@ -175,13 +175,13 @@ local DAGGER_LOCAL     = CFrame.new(0.05, 0.15, -0.85)
 --   the middle angle (yaw) in the inner Angles — spins the blade about its own
 --     length to choose which side faces camera: 0° shows the sharp EDGE, 90°
 --     shows the flat face. Doesn't affect the swing paths.
-local GREATSWORD_SHOULDER  = CFrame.new(0.85, -0.45, -1.10)
+local GREATSWORD_SHOULDER  = CFrame.new(1.95, -1.20, -2.01)
 local GREATSWORD_BASE_TILT = math.rad(0)
-local GREATSWORD_LOCAL     = CFrame.Angles(0, 0, math.rad(30))
+local GREATSWORD_LOCAL     = CFrame.Angles(0, 0, math.rad(10))
 	* CFrame.new(0.05, -0.20, 0.05)
-	* CFrame.Angles(math.rad(195), math.rad(0), 0)
+	* CFrame.Angles(math.rad(195), math.rad(-75), 0)
 -- First-person viewmodel size, independent of the third-person meshScale.
-local GREATSWORD_VM_SCALE  = Vector3.new(0.7, 0.7, 0.7)
+local GREATSWORD_VM_SCALE  = Vector3.new(1.20, 1.20, 1.20)
 
 -- Active layout — swapped on equip
 local activeShoulder  = SWORD_SHOULDER
@@ -388,12 +388,14 @@ local function playJab()
 	isSwinging = false
 end
 
--- ── Greatsword (heavy 2-hit combo) ───────────────────────────────────────────
--- Attack 1: a sweeping spin that hauls the blade up and over to above the head.
--- Attack 2 (chain within the combo window): a crushing downward slam from the
--- apex. Both have follow-through — the blade overshoots the impact point and
--- settles back rather than stopping dead. The combo is mirrored on the server,
--- which applies the heavy Attack2Damage to the slam.
+-- ── Greatsword (keyframe animations via Moon Animator rig) ───────────────────
+-- The greatsword uses a separate viewmodel rig with Motor6D + AnimationController
+-- so animations are authored visually in Moon Animator instead of procedural math.
+-- The rig is a Model parented to the camera:
+--   HumanoidRootPart (anchored, tracks camera) ──Motor6D──► Blade (the mesh)
+-- Three uploaded animations drive it: Idle (looped), Attack1, Attack2.
+-- The procedural RenderStepped loop still runs for sword/jab weapons — the
+-- greatsword hides vmSword and uses gsRig instead.
 
 local function fireSwing()
 	if SwordSwingEvent then
@@ -403,133 +405,264 @@ local function fireSwing()
 	end
 end
 
--- Lerp every viewmodel delta from its current value to `target` over `dur`
--- seconds (smoothstepped); any field absent from `target` eases to 0. If
--- `shouldCancel` is supplied and returns true mid-tween, the tween stops early
--- and returns false — used to hand Attack 1's tail straight into the slam.
-type DeltaTarget = { pitch: number?, yaw: number?, roll: number?, x: number?, y: number?, thrust: number? }
-local function animateDeltas(target: DeltaTarget, dur: number, shouldCancel: (() -> boolean)?): boolean
-	local sp, sy, sr   = pitchDelta, yawDelta, rollDelta
-	local sx, syy, sth = xDelta, yDelta, thrustDelta
-	local tp  = target.pitch  or 0
-	local ty  = target.yaw    or 0
-	local tr  = target.roll   or 0
-	local tx  = target.x      or 0
-	local tyy = target.y      or 0
-	local tth = target.thrust or 0
-	local elapsed = 0
-	while elapsed < dur do
-		elapsed += RunService.RenderStepped:Wait()
-		if shouldCancel and shouldCancel() then return false end
-		local t = smoothstep(math.clamp(elapsed / dur, 0, 1))
-		pitchDelta  = lerp(sp,  tp,  t)
-		yawDelta    = lerp(sy,  ty,  t)
-		rollDelta   = lerp(sr,  tr,  t)
-		xDelta      = lerp(sx,  tx,  t)
-		yDelta      = lerp(syy, tyy, t)
-		thrustDelta = lerp(sth, tth, t)
-	end
-	pitchDelta, yawDelta, rollDelta = tp, ty, tr
-	xDelta, yDelta, thrustDelta     = tx, tyy, tth
-	return true
+-- Animation IDs (uploaded from Moon Animator)
+local GS_ANIM_IDS = {
+	idle    = "rbxassetid://139738981755402",
+	attack1 = "rbxassetid://107927239962021",
+	attack2 = "rbxassetid://120770477799005",
+}
+
+-- Timing: when during each animation the server hitbox should fire (seconds
+-- from the start of that animation track). Tune these to match the frame where
+-- the blade is at the impact point in your Moon Animator timeline.
+-- Formula: impact_frame / 30 (Moon Animator defaults to 30 FPS).
+local GS_HIT_TIME = {
+	attack1 = 10 / 30,  -- frame 10 = crossing screen centre
+	attack2 = 8 / 30,   -- frame 8 = slam hits the floor
+}
+
+-- ── Build the greatsword rig ─────────────────────────────────────────────────
+-- Created once, reused across equip/unequip cycles. Hidden when not active.
+
+local gsRig = Instance.new("Model")
+gsRig.Name  = "GreatswordVM"
+
+local gsRoot         = Instance.new("Part")
+gsRoot.Name          = "HumanoidRootPart"
+gsRoot.Size          = Vector3.new(1, 1, 1)
+gsRoot.Transparency  = 1
+gsRoot.Anchored      = true
+gsRoot.CanCollide     = false
+gsRoot.CastShadow    = false
+gsRoot.Parent        = gsRig
+gsRig.PrimaryPart    = gsRoot
+
+local gsBlade        = Instance.new("Part")
+gsBlade.Name         = "Blade"
+gsBlade.Size         = Vector3.new(0.3, 0.3, 0.3)
+gsBlade.Transparency = 0
+gsBlade.CanCollide   = false
+gsBlade.Anchored     = false
+gsBlade.CastShadow   = false
+gsBlade.Color        = Color3.fromRGB(110, 115, 125)
+gsBlade.Material     = Enum.Material.Metal
+gsBlade.Parent       = gsRig
+
+local gsMesh         = Instance.new("SpecialMesh")
+gsMesh.MeshType      = Enum.MeshType.FileMesh
+gsMesh.MeshId        = "rbxassetid://79718010570479"
+gsMesh.Scale         = Vector3.new(1.20, 1.20, 1.20)
+gsMesh.Parent        = gsBlade
+
+local gsMotor        = Instance.new("Motor6D")
+gsMotor.Name         = "Weapon"
+gsMotor.Part0        = gsRoot
+gsMotor.Part1        = gsBlade
+gsMotor.C0           = CFrame.new(1, -0.5, -2)
+gsMotor.Parent       = gsRoot
+
+local gsAnimController = Instance.new("AnimationController")
+gsAnimController.Parent = gsRig
+
+local gsAnimator     = Instance.new("Animator")
+gsAnimator.Parent    = gsAnimController
+
+-- Trail on the rig blade (tip-weighted, same as before)
+local gsTrailTip     = Instance.new("Attachment")
+gsTrailTip.Name      = "TrailTip"
+gsTrailTip.Position  = Vector3.new(0, 1.30, 0)
+gsTrailTip.Parent    = gsBlade
+
+local gsTrailMid     = Instance.new("Attachment")
+gsTrailMid.Name      = "TrailMid"
+gsTrailMid.Position  = Vector3.new(0, 0.70, 0)
+gsTrailMid.Parent    = gsBlade
+
+local gsTrail        = Instance.new("Trail")
+gsTrail.Name         = "BladeTrail"
+gsTrail.Attachment0  = gsTrailTip
+gsTrail.Attachment1  = gsTrailMid
+gsTrail.Lifetime     = TRAIL_LIFETIME_IDLE
+gsTrail.MinLength    = 0.05
+gsTrail.FaceCamera   = true
+gsTrail.LightEmission = 0.7
+gsTrail.LightInfluence = 0
+gsTrail.Enabled      = false
+gsTrail.Color        = ColorSequence.new(Color3.fromRGB(225, 235, 255), Color3.fromRGB(150, 170, 215))
+gsTrail.WidthScale   = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 1.0),
+	NumberSequenceKeypoint.new(0.4, 0.55),
+	NumberSequenceKeypoint.new(1, 0.0),
+})
+gsTrail.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.2),
+	NumberSequenceKeypoint.new(1, 1.0),
+})
+gsTrail.Parent       = gsBlade
+
+-- Parent to camera (hidden by default — shown on greatsword equip)
+gsRig.Parent = workspace.CurrentCamera
+workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	local cam = workspace.CurrentCamera
+	if cam then gsRig.Parent = cam end
+end)
+
+-- Pre-load the Animation objects
+local gsAnims: { [string]: Animation } = {}
+local gsAnimTracks: { [string]: AnimationTrack } = {}
+
+for name, id in pairs(GS_ANIM_IDS) do
+	local anim = Instance.new("Animation")
+	anim.AnimationId = id
+	anim.Name = "GS_" .. name
+	anim.Parent = gsRig
+	gsAnims[name] = anim
 end
 
--- Phase durations — weighty, sweeping.
-local GS1_WINDUP  = 0.16  -- small load toward the bottom-right corner
-local GS1_SWEEP1  = 0.20  -- bottom-right up across to screen centre (impact)
-local GS1_SWEEP2  = 0.18  -- centre carried up to the top-left, off the screen
-local GS1_HOLD    = 0.08  -- brief beat off-screen (combo arms here)
-local GS1_RECOVER = 0.42  -- smoothly back down to the bottom-right idle
-local GS2_RAISE   = 0.14  -- bring the blade up overhead, centred
-local GS2_SLAM    = 0.16  -- crushing slam straight down to the feet (impact)
-local GS2_OVER    = 0.10  -- inertia past the bottom
-local GS2_RECOVER = 0.50  -- settle back to idle
+local gsAnimsLoaded = false
 
--- Poses are delta offsets from the bottom-right idle. x+ = right, y+ = up;
--- positive pitch throws the blade up/back, negative drives it down/forward;
--- roll spins it through the cut. Tunable in Studio.
---
--- Attack 1: big diagonal slash from the bottom-right idle, up across the screen
--- and OFF the top-left corner, then back to idle.
-local GS1_WIND    = { x = 0.25,  y = -0.20, roll = math.rad(20) }
-local GS1_CENTER  = { x = -1.10, y = 1.00,  roll = math.rad(-35) }  -- crossing screen centre (fire)
-local GS1_TOPLEFT = { x = -3.20, y = 2.60,  roll = math.rad(-110) } -- carried off the top-left edge
-local GS1_SETTLE  = { x = -3.50, y = 2.90,  roll = math.rad(-120) } -- drifts just off-screen
+local function ensureAnimTracks()
+	if gsAnimsLoaded then return end
+	for name, anim in pairs(gsAnims) do
+		local ok, track = pcall(function()
+			return gsAnimator:LoadAnimation(anim)
+		end)
+		if ok and track then
+			gsAnimTracks[name] = track
+			if name == "idle" then
+				track.Looped = true
+				track.Priority = Enum.AnimationPriority.Idle
+			else
+				track.Looped = false
+				track.Priority = Enum.AnimationPriority.Action
+			end
+		else
+			warn("[SwordClient] Failed to load greatsword animation: " .. name)
+		end
+	end
+	gsAnimsLoaded = true
+end
 
--- Attack 2: raise the blade overhead and centred, then slam it straight down to
--- the feet. Big vertical centre chop — the combo payoff.
-local GS2_OVERHEAD  = { x = -0.45, y = 1.40,  pitch = math.rad(150),  roll = math.rad(40), thrust = 0.10 }
-local GS2_FEET      = { x = -0.30, y = -0.70, pitch = math.rad(-150), roll = math.rad(10), thrust = -0.70 }
-local GS2_OVERSHOOT = { x = -0.30, y = -0.88, pitch = math.rad(-165), thrust = -0.80 }
+-- ── Rig visibility ──────────────────────────────────────────────────────────
 
--- Combo state (client mirror of the server).
-local gsComboWindow    = 2.0    -- overwritten on equip from the Tool's ComboWindow attribute
-local gsComboArmed     = false  -- Attack 1 has struck; a click within the window chains Attack 2
-local gsComboTime      = 0      -- os.clock() when the combo armed
-local gsChainRequested = false  -- Attack 2 queued during Attack 1's tail
+local gsRigActive = false
 
--- Attack 2: raise to overhead (from wherever Attack 1 left the blade), then slam
--- straight down to the feet, fire at the bottom, overshoot, and settle to idle.
+local function showGsRig(on: boolean)
+	gsRigActive = on
+	gsRoot.Transparency  = 1  -- always invisible
+	gsBlade.Transparency = on and 0 or 1
+	gsTrail.Enabled      = on
+	if on then
+		ensureAnimTracks()
+		local idleTrack = gsAnimTracks["idle"]
+		if idleTrack and not idleTrack.IsPlaying then
+			idleTrack:Play()
+		end
+	else
+		for _, track in pairs(gsAnimTracks) do
+			if track.IsPlaying then track:Stop(0.1) end
+		end
+	end
+end
+showGsRig(false)
+
+-- Position the rig root to the camera each frame (only when active)
+RunService.RenderStepped:Connect(function()
+	if not gsRigActive then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	gsRoot.CFrame = cam.CFrame
+end)
+
+-- ── Combo state ─────────────────────────────────────────────────────────────
+
+local gsComboWindow    = 2.0
+local gsComboArmed     = false
+local gsComboTime      = 0
+local gsChainRequested = false
+
 local function playGreatsword2()
 	isSwinging       = true
 	gsComboArmed     = false
 	gsChainRequested = false
-	vmTrail.Lifetime = TRAIL_LIFETIME_SLAM  -- most dramatic streak on the slam
+	gsTrail.Lifetime = TRAIL_LIFETIME_SLAM
 
-	animateDeltas(GS2_OVERHEAD, GS2_RAISE)     -- up overhead, centred
-	animateDeltas(GS2_FEET, GS2_SLAM)          -- crushing slam down to the feet
-	fireSwing()                                -- impact at the bottom
-	animateDeltas(GS2_OVERSHOOT, GS2_OVER)     -- inertia past it
-	animateDeltas({}, GS2_RECOVER)             -- settle back to the bottom-right idle
+	local track = gsAnimTracks["attack2"]
+	if track then
+		track:Play(0.1)
+		-- Fire server hitbox at the impact frame
+		task.delay(GS_HIT_TIME.attack2, fireSwing)
+		track.Stopped:Wait()
+	end
 
-	vmTrail.Lifetime = TRAIL_LIFETIME_IDLE
-	resetDeltas()
+	gsTrail.Lifetime = TRAIL_LIFETIME_IDLE
+	-- Return to idle
+	local idleTrack = gsAnimTracks["idle"]
+	if idleTrack and not idleTrack.IsPlaying then
+		idleTrack:Play(0.15)
+	end
 	isSwinging = false
 end
 
--- Attack 1: load toward the corner, then a big diagonal slash from the
--- bottom-right up across the whole screen and off the top-left, firing as the
--- blade crosses centre. Then smoothly back to idle — unless a chain is queued,
--- in which case it hands straight off to Attack 2.
 local function playGreatsword1()
 	isSwinging       = true
 	gsChainRequested = false
-	vmTrail.Lifetime = TRAIL_LIFETIME_IDLE
+	gsTrail.Lifetime = TRAIL_LIFETIME_IDLE
 
-	animateDeltas(GS1_WIND, GS1_WINDUP)        -- load toward the corner
-	animateDeltas(GS1_CENTER, GS1_SWEEP1)      -- sweep up across to centre
-	fireSwing()                                -- impact crossing centre
-	animateDeltas(GS1_TOPLEFT, GS1_SWEEP2)     -- carry up and off the top-left
+	local track = gsAnimTracks["attack1"]
+	if not track then isSwinging = false; return end
 
-	-- Combo opens here: a click from now until the window closes chains Attack 2.
-	gsComboArmed = true
-	gsComboTime  = os.clock()
+	track:Play(0.1)
+	-- Fire server hitbox at the impact frame
+	task.delay(GS_HIT_TIME.attack1, fireSwing)
 
-	local settled = animateDeltas(GS1_SETTLE, GS1_HOLD, function() return gsChainRequested end)
-	local recovered = settled and animateDeltas({}, GS1_RECOVER, function() return gsChainRequested end)
-	if (not recovered) or gsChainRequested then
-		playGreatsword2()  -- keeps isSwinging held through Attack 2
+	-- Combo opens partway through Attack 1 (after the impact frame).
+	-- Arm it slightly after the hit so an early chain doesn't fire before damage.
+	task.delay(GS_HIT_TIME.attack1 + 0.05, function()
+		gsComboArmed = true
+		gsComboTime  = os.clock()
+	end)
+
+	-- Wait for Attack 1 to finish (or be interrupted by a combo chain)
+	local finished = false
+	local stoppedConn: RBXScriptConnection? = nil
+	stoppedConn = track.Stopped:Connect(function()
+		finished = true
+		if stoppedConn then stoppedConn:Disconnect() end
+	end)
+
+	-- Poll for chain request while attack1 is playing
+	while not finished and not gsChainRequested do
+		task.wait(0.03)
+	end
+
+	if gsChainRequested then
+		track:Stop(0.1)
+		playGreatsword2()
 		return
 	end
-	resetDeltas()
+
+	-- Attack 1 ended naturally — return to idle
+	local idleTrack = gsAnimTracks["idle"]
+	if idleTrack and not idleTrack.IsPlaying then
+		idleTrack:Play(0.15)
+	end
 	isSwinging = false
 end
 
--- Click router for the greatsword: chain the slam when the combo is armed and
--- inside the window, otherwise begin a fresh Attack 1.
 local function handleGreatswordClick()
 	local now = os.clock()
 	if gsComboArmed and (now - gsComboTime) <= gsComboWindow then
 		if isSwinging then
-			gsChainRequested = true   -- Attack 1 tail will hand off to the slam
+			gsChainRequested = true
 		else
-			playGreatsword2()         -- recovered but still in window — slam now
+			task.spawn(playGreatsword2)
 		end
 		return
 	end
 	if isSwinging then return end
 	gsComboArmed = false
-	playGreatsword1()
+	task.spawn(playGreatsword1)
 end
 
 -- Pick the right animation based on current weapon's attack style.
@@ -586,17 +719,13 @@ local function hookSword(tool: Tool)
 			activeWeaponLocal = DAGGER_LOCAL
 			vmTrail.Enabled   = false
 		elseif currentAttackStyle == "greatsword" then
-			activeShoulder    = GREATSWORD_SHOULDER
-			activeBaseTilt    = GREATSWORD_BASE_TILT
-			activeWeaponLocal = GREATSWORD_LOCAL
-			-- Override the scale syncViewmodelMesh just copied from the Tool so the
-			-- first-person size is decoupled from the (larger) third-person meshScale.
-			vmSwordMesh.Scale = GREATSWORD_VM_SCALE
+			-- Greatsword uses its own keyframe rig — hide the procedural viewmodel
+			-- and show the rig instead.
+			setVisible(false)
+			showGsRig(true)
 			gsComboWindow     = tool:GetAttribute("ComboWindow") or 2.0
 			gsComboArmed      = false
 			gsChainRequested  = false
-			vmTrail.Lifetime  = TRAIL_LIFETIME_IDLE
-			vmTrail.Enabled   = true
 		else
 			activeShoulder    = SWORD_SHOULDER
 			activeBaseTilt    = SWORD_BASE_TILT
@@ -605,7 +734,11 @@ local function hookSword(tool: Tool)
 		end
 		resetDeltas()
 
-		setVisible(true)
+		-- Show the procedural viewmodel for non-greatsword weapons only.
+		-- Greatsword uses its own rig and already called setVisible(false) above.
+		if currentAttackStyle ~= "greatsword" then
+			setVisible(true)
+		end
 		setToolVisible(tool, false)
 	end)
 	tool.Unequipped:Connect(function()
@@ -616,6 +749,7 @@ local function hookSword(tool: Tool)
 		vmTrail.Enabled   = false
 		gsComboArmed      = false
 		gsChainRequested  = false
+		showGsRig(false)
 		resetDeltas()
 
 		setVisible(false)
