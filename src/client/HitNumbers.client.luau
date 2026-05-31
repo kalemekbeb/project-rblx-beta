@@ -11,8 +11,53 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService        = game:GetService("RunService")
+local SoundService      = game:GetService("SoundService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+
+-- ── Hit sound pool ──────────────────────────────────────────────────────────
+-- Multiple blood/flesh impact sounds rotated randomly with slight pitch
+-- variation so hits don't all sound identical. Volume is kept very faint.
+local HIT_SOUND_IDS = {
+	"rbxassetid://3626677712",   -- blood splatter 1
+	"rbxassetid://4398938641",   -- blood splatter 2
+	"rbxassetid://8164951181",   -- blood splatter sfx
+}
+local HIT_VOLUME     = 0.12     -- very faint
+local HIT_PITCH_MIN  = 0.85
+local HIT_PITCH_MAX  = 1.15
+
+-- Play a random blood-hit sound at the given world position.
+-- params: position (Vector3)
+local function playHitSound(position: Vector3)
+	local soundId = HIT_SOUND_IDS[math.random(1, #HIT_SOUND_IDS)]
+
+	local part          = Instance.new("Part")
+	part.Size           = Vector3.new(0.1, 0.1, 0.1)
+	part.Transparency   = 1
+	part.CanCollide     = false
+	part.CanQuery       = false
+	part.CanTouch       = false
+	part.Anchored       = true
+	part.Position       = position
+	part.Parent         = workspace
+
+	local sound         = Instance.new("Sound")
+	sound.SoundId       = soundId
+	sound.Volume        = HIT_VOLUME
+	sound.PlaybackSpeed = HIT_PITCH_MIN + math.random() * (HIT_PITCH_MAX - HIT_PITCH_MIN)
+	sound.RollOffMaxDistance = 60
+	sound.Parent        = part
+
+	sound:Play()
+	sound.Ended:Connect(function()
+		part:Destroy()
+	end)
+	-- Safety cleanup if the sound never fires Ended (e.g. failed to load).
+	task.delay(3, function()
+		if part.Parent then part:Destroy() end
+	end)
+end
 
 local POPUP_DURATION = 0.9
 local RISE_DISTANCE  = 2.5
@@ -81,6 +126,9 @@ HitFeedbackEvent.OnClientEvent:Connect(function(position: Vector3, zone: string,
 	if typeof(position) ~= "Vector3" or type(damage) ~= "number" then
 		return
 	end
+	-- Faint blood-hit sound at the impact position
+	playHitSound(position)
+
 	local color    = zone == "tip" and TIP_COLOR or DAMAGE_COLOR
 	local textSize = zone == "tip" and 28 or 22
 	popNumber(position, "-" .. tostring(math.floor(damage + 0.5)), color, textSize)

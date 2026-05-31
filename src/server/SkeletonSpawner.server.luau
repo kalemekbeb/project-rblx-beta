@@ -1,16 +1,38 @@
 --!strict
 -- SkeletonSpawner.server.luau
--- Builds R6-compatible skeleton NPCs entirely in code.
+-- Builds R6-compatible skeleton NPCs entirely in code and spawns them in waves.
+-- Every 2–5 seconds (uniform random), a batch of 1–5 skeletons (equal odds)
+-- spawns in random dungeon rooms. Each skeleton is tagged "Skeleton" so
+-- SkeletonAI.init() picks it up automatically.
+--
 -- Uses exact standard R6 Motor6D joint offsets so walk animations created
 -- on an R6 dummy play correctly without any Studio rig setup.
--- Tags each model "Skeleton" so SkeletonAI.init() picks them up automatically.
 
-local CollectionService = game:GetService("CollectionService")
+local CollectionService  = game:GetService("CollectionService")
+local ReplicatedStorage  = game:GetService("ReplicatedStorage")
 
--- Add more Vector3 positions here to place additional skeletons
-local SPAWN_POSITIONS: { Vector3 } = {
-	Vector3.new(0, 0, 10),
-}
+local Shared  = ReplicatedStorage:WaitForChild("Shared")
+local Config  = require(Shared:WaitForChild("Config"))
+
+-- Wave-spawn tuning
+local WAVE_INTERVAL_MIN = 2   -- seconds between waves (inclusive)
+local WAVE_INTERVAL_MAX = 5
+local BATCH_SIZE_MIN    = 1   -- skeletons per wave (inclusive, equal odds each value)
+local BATCH_SIZE_MAX    = 5
+
+-- Build the list of room centres from the 3×3 grid layout in DungeonGenerator.
+-- col → X = col * stride, row → Z = (row - 1) * stride.
+local TILE_SIZE = Config.DUNGEON.TILE_SIZE      -- 30
+local CORRIDOR  = 10                            -- matches DungeonGenerator.CORRIDOR_LENGTH
+local STRIDE    = TILE_SIZE + CORRIDOR          -- 40
+local GRID      = 3
+
+local ROOM_CENTERS: { Vector3 } = {}
+for row = 0, GRID - 1 do
+	for col = 0, GRID - 1 do
+		table.insert(ROOM_CENTERS, Vector3.new(col * STRIDE, 0, (row - 1) * STRIDE))
+	end
+end
 
 local MESH_IDS = {
 	["Head"]      = "http://www.roblox.com/asset/?id=36869983",
@@ -136,6 +158,33 @@ local function buildSkeleton(spawnPos: Vector3): Model
 	return model
 end
 
-for _, pos in ipairs(SPAWN_POSITIONS) do
-	buildSkeleton(pos)
+-- Pick a random position inside a random dungeon room. Jitters within the room
+-- so skeletons in the same batch don't stack on one spot.
+-- returns: Vector3
+local function randomRoomSpawn(): Vector3
+	local center = ROOM_CENTERS[math.random(1, #ROOM_CENTERS)]
+	local half   = TILE_SIZE / 2 - 2  -- stay 2 studs from walls
+	local offsetX = (math.random() * 2 - 1) * half
+	local offsetZ = (math.random() * 2 - 1) * half
+	return Vector3.new(center.X + offsetX, center.Y, center.Z + offsetZ)
 end
+
+-- Continuous wave spawner. Runs forever; GameManager's dungeon teardown
+-- (destroying workspace.Dungeon) kills the skeletons; this loop just keeps
+-- producing more until the server shuts down or the script is destroyed.
+task.spawn(function()
+	-- Brief delay so the dungeon geometry is built before skeletons drop in.
+	task.wait(3)
+
+	while true do
+		local batchSize = math.random(BATCH_SIZE_MIN, BATCH_SIZE_MAX)
+		for _ = 1, batchSize do
+			local pos = randomRoomSpawn()
+			buildSkeleton(pos)
+		end
+
+		local interval = WAVE_INTERVAL_MIN
+			+ math.random() * (WAVE_INTERVAL_MAX - WAVE_INTERVAL_MIN)
+		task.wait(interval)
+	end
+end)
