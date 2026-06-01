@@ -18,6 +18,7 @@ export type WeaponStats = {
 	cooldown: number, -- multiplier against Config.SWORD.SWING_COOLDOWN (lower = faster)
 	color: Color3, -- handle tint
 	meshId: string?, -- optional per-weapon mesh asset ID (nil = default sword mesh)
+	textureId: string?, -- optional baked color texture for the mesh (nil = no texture, uses Part.Color)
 	meshScale: Vector3?, -- optional per-weapon THIRD-PERSON mesh scale (nil = default 0.1,0.1,0.1)
 	grip: CFrame?, -- optional per-weapon Tool.Grip (nil = default upright sword grip in SwordGiver)
 	attackStyle: string?, -- "swing" (default), "jab" (thrust), or "greatsword" (heavy 2-hit combo)
@@ -131,7 +132,8 @@ ShopCatalog.WEAPONS = {
 			reach = 0.75,
 			cooldown = 0.45,
 			color = Color3.fromRGB(100, 100, 110),
-			meshId = "rbxassetid://91544460251333",
+			meshId = "rbxassetid://116174624078250",
+			textureId = "rbxassetid://71866651423087",
 			meshScale = Vector3.new(1, 1, 1),
 			attackStyle = "jab",
 		},
