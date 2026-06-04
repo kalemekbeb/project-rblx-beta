@@ -39,7 +39,17 @@
       "WebFetch(domain:www.blender.org)",
       "PowerShell(Get-Content \"$env:USERPROFILE\\\\.claude\\\\settings.json\" -ErrorAction SilentlyContinue; Get-Content \"$env:USERPROFILE\\\\.claude\\\\settings.local.json\" -ErrorAction SilentlyContinue)",
       "PowerShell(claude mcp add blender -- C:/Users/Kalef/.local/bin/uvx.exe blender-mcp)",
-      "mcp__Blender__execute_blender_code"
+      "mcp__Blender__execute_blender_code",
+      "mcp__Blender__get_screenshot_of_window_as_image",
+      "Bash(command -v luau-lsp luau stylua selene rojo)",
+      "Bash(selene src/lobby/shared/InventoryConfig.luau src/lobby/server/InventoryManager.server.luau src/lobby/client/InventoryUI.client.luau)",
+      "Bash(echo \"EXIT:$?\")",
+      "Read(//c/Users/Kalef/.rokit/bin/**)",
+      "Read(//c/Users/Kalef/.aftman/bin/**)",
+      "WebFetch(domain:darkanddarker.wiki.spellsandguns.com)",
+      "Bash(command -v python py node)",
+      "Bash(ls /c/Python* /c/Users/Kalef/AppData/Local/Programs/Python)",
+      "Bash(echo \"=== DUNGEON ===\"; rojo build default.project.json -o /tmp/d.rbxl 2>&1 | tail -2 *)"
     ]
   }
 }

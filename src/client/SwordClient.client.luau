@@ -116,14 +116,16 @@ vmTrail.Transparency = NumberSequence.new({
 vmTrail.Parent = vmSword
 
 -- Copy the Tool's actual mesh into the viewmodel so per-weapon meshes show up.
+-- Also copies TextureId when present (baked color textures from Blender).
 local function syncViewmodelMesh(tool: Tool)
 	local handle = tool:FindFirstChild("Handle") :: BasePart?
 	if not handle then return end
 	local toolMesh = handle:FindFirstChildWhichIsA("SpecialMesh")
 	if not toolMesh then return end
-	vmSwordMesh.MeshId = toolMesh.MeshId
-	vmSwordMesh.Scale  = toolMesh.Scale
-	vmSword.Color      = handle.Color
+	vmSwordMesh.MeshId    = toolMesh.MeshId
+	vmSwordMesh.TextureId = toolMesh.TextureId or ""
+	vmSwordMesh.Scale     = toolMesh.Scale
+	vmSword.Color         = handle.Color
 end
 
 local function setVisible(on: boolean)

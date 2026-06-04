@@ -74,6 +74,11 @@ local function createSword(stats: WeaponStats): Tool
 	-- Use per-weapon mesh if defined, otherwise fall back to the default sword.
 	mesh.MeshId   = if stats.meshId then stats.meshId else "rbxassetid://85189930607665"
 	mesh.Scale    = if stats.meshScale then stats.meshScale else Vector3.new(0.1, 0.1, 0.1)
+	-- Baked color texture (UV-mapped materials from Blender). When present, this
+	-- overrides the Part.Color tint and shows the real multi-material colors.
+	if stats.textureId then
+		mesh.TextureId = stats.textureId
+	end
 	mesh.Parent   = handle
 
 	-- Three invisible hit-segment Parts welded along the blade length.

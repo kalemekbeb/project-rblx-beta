@@ -1,0 +1,19 @@
+TODO list additions:
+
+Armour:
+Make it so there's 5 core pieces and 3 jewellery pieces.
+I want you to be able to equip one of each.
+(Helmet/Hat)
+(Chestplate/Shirt)
+(Pants)
+(Boots)
+(Gloves)
+Jewellery - (Pendant, and two rings (one per hand))
+
+UI for inventory.
+When you press TAB it open an inventory overlay:
+It will show your armour slots and what you're currently wearing.
+It will also show equipped weapons (Perks and abilities selected for your class)
+(Quick action slot items: Potions, Bandages, Throwing Knives, Torches)
+An inventory with 5x10 slots (5 Tall - 10 Wide)
+Cursor activates when in this menu and you can drag items around in your inventory.
