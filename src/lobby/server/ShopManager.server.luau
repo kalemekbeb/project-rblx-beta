@@ -31,6 +31,7 @@ local Shared       = ReplicatedStorage:WaitForChild("Shared")
 
 local SHOP_COUNTER_TAG = "ShopCounter"
 local STARTER_COINS    = 5000  -- TESTING: bumped from 100 for shop testing; revert to 100 before production
+local CHARACTER_COIN_CAP = 1000  -- carried-coin holding limit (excess lives in the Stash, cap 10,000)
 
 -- ── DataStore ────────────────────────────────────────────────────────────────
 -- Optional handle: GetDataStore throws in Studio without API services enabled,
@@ -116,7 +117,7 @@ AwardCoins.Parent = ServerStorage
 
 local function freshState(): PlayerShopState
 	local s: PlayerShopState = {
-		coins    = STARTER_COINS,
+		coins    = math.min(STARTER_COINS, CHARACTER_COIN_CAP),
 		owned    = {},
 		equipped = { Weapon = nil :: string?, Armour = nil :: string? },
 		class    = "Fighter",
@@ -187,6 +188,7 @@ local function loadState(player: Player)
 			s.equipped[item.slot] = itemId
 		end
 	end
+	s.coins = math.min(s.coins, CHARACTER_COIN_CAP)  -- enforce carry cap on load
 	state[player] = s
 	loadOk[player] = true
 end
@@ -250,7 +252,7 @@ AwardCoins.OnInvoke = function(player: any, amount: any): number?
 		if not player.Parent then return nil end
 	end
 	local s = getOrCreateState(player)
-	s.coins += math.floor(amount)
+	s.coins = math.min(s.coins + math.floor(amount), CHARACTER_COIN_CAP)  -- enforce carry cap
 	broadcastState(player)
 	return s.coins
 end
@@ -349,6 +351,26 @@ EquipItem.OnServerInvoke = function(player: Player, itemId: any)
 	if item.class and item.class ~= s.class then return false, "Wrong class" end
 	if s.equipped[item.slot] == itemId then return false, "Already equipped" end
 	s.equipped[item.slot] = itemId
+	broadcastState(player)
+	return true
+end
+
+-- ── Class selection ──────────────────────────────────────────────────────────
+-- Server endpoint for the class-selection UI. Validates against the four classes,
+-- sets the player's class, and broadcasts ShopState (so the open shop re-filters
+-- and the stat system, via TeleportData.classes at run start, uses it).
+local VALID_CLASSES = { Fighter = true, Ranger = true, Rogue = true, Wizard = true }
+
+local SetClass: RemoteFunction = Instance.new("RemoteFunction")
+SetClass.Name   = "SetClass"
+SetClass.Parent = Shared
+SetClass.OnServerInvoke = function(player: Player, className: any)
+	if type(className) ~= "string" or not VALID_CLASSES[className] then
+		return false, "Unknown class"
+	end
+	local s = getOrCreateState(player)
+	if s.class == className then return false, "Already selected" end
+	s.class = className
 	broadcastState(player)
 	return true
 end

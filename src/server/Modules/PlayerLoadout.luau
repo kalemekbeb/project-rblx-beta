@@ -38,7 +38,7 @@ local PlayerLoadout = {}
 -- TESTING: force this weapon id for every player, overriding lobby loadout and
 -- starter fallback. Lets you playtest a weapon directly in the dungeon without
 -- buying/equipping it in the lobby first. Set back to nil before production.
-local TEST_FORCE_WEAPON: string? = nil
+local TEST_FORCE_WEAPON: string? = "stiletto"
 
 local equippedByPlayer: { [Player]: Equipped } = {}
 local initialized = false

@@ -27,6 +27,8 @@ export type WeaponStats = {
 	-- mirrors the same window to pick the matching animation.
 	comboWindow: number?, -- seconds the combo stays open (nil/0 = no combo)
 	attack2Damage: number?, -- damage multiplier applied to the combo's 2nd hit (the payoff slam)
+	-- Stat-system contribution (Part 2): flat attribute additions while equipped/held.
+	attributeMods: { [string]: number }?, -- e.g. { Strength = 5 } for a heavy weapon
 }
 
 -- Per-armour stats consumed by PlayerLoadout in the dungeon.
@@ -34,6 +36,9 @@ export type WeaponStats = {
 export type ArmourStats = {
 	maxHealthBonus: number, -- added to Humanoid.MaxHealth on spawn
 	damageMultiplier: number, -- 1.0 = full damage, 0.7 = 30% reduction
+	-- Stat-system contribution (Part 2): consumed by StatManager.gearContribution.
+	armorRating: number?, -- Armor Rating from this item (feeds Physical Damage Reduction)
+	attributeMods: { [string]: number }?, -- flat attribute additions, e.g. { Vigor = 3 }
 }
 
 export type ShopItem = {
@@ -148,7 +153,7 @@ ShopCatalog.ARMOUR = {
 		price = 0,
 		slot = "Armour",
 		class = "Fighter",
-		armourStats = { maxHealthBonus = 0, damageMultiplier = 1.00 },
+		armourStats = { maxHealthBonus = 0, damageMultiplier = 1.00, armorRating = 5 },
 	},
 	{
 		id = "leather_armour",
@@ -157,7 +162,7 @@ ShopCatalog.ARMOUR = {
 		price = 40,
 		slot = "Armour",
 		class = "Fighter",
-		armourStats = { maxHealthBonus = 10, damageMultiplier = 0.90 },
+		armourStats = { maxHealthBonus = 10, damageMultiplier = 0.90, armorRating = 12 },
 	},
 	{
 		id = "iron_plate",
@@ -166,7 +171,7 @@ ShopCatalog.ARMOUR = {
 		price = 120,
 		slot = "Armour",
 		class = "Fighter",
-		armourStats = { maxHealthBonus = 30, damageMultiplier = 0.75 },
+		armourStats = { maxHealthBonus = 30, damageMultiplier = 0.75, armorRating = 30 },
 	},
 	{
 		id = "steel_plate",
@@ -175,7 +180,7 @@ ShopCatalog.ARMOUR = {
 		price = 250,
 		slot = "Armour",
 		class = "Fighter",
-		armourStats = { maxHealthBonus = 60, damageMultiplier = 0.60 },
+		armourStats = { maxHealthBonus = 60, damageMultiplier = 0.60, armorRating = 55 },
 	},
 	{
 		id = "knight_helm",
@@ -184,7 +189,7 @@ ShopCatalog.ARMOUR = {
 		price = 60,
 		slot = "Armour",
 		class = "Fighter",
-		armourStats = { maxHealthBonus = 15, damageMultiplier = 0.95 },
+		armourStats = { maxHealthBonus = 15, damageMultiplier = 0.95, armorRating = 8 },
 	},
 } :: { ShopItem }
 

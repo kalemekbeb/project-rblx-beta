@@ -209,6 +209,7 @@ local function startGame(lobby: Lobby)
 	end
 
 	local equippedByUserId: { [string]: { Weapon: string?, Armour: string? } } = {}
+	local classByUserId: { [string]: string } = {}
 	local userIds: { number } = {}
 	for _, p in ipairs(lobby.players) do
 		table.insert(userIds, p.UserId)
@@ -219,6 +220,9 @@ local function startGame(lobby: Lobby)
 					Weapon = s.equipped.Weapon,
 					Armour = s.equipped.Armour,
 				}
+			end
+			if s and type(s.class) == "string" then
+				classByUserId[tostring(p.UserId)] = s.class
 			end
 		end
 	end
@@ -234,6 +238,7 @@ local function startGame(lobby: Lobby)
 		-- String keys because TeleportData serialises through JSON, which would
 		-- coerce integer keys to strings on the receiving side anyway.
 		equipped     = equippedByUserId,
+		classes      = classByUserId,  -- userId-string -> class name, for the dungeon stat system
 	})
 
 	-- Private parties try ReserveServer first. Both modes fall back to a public
