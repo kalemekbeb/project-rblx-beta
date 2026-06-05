@@ -1,0 +1,372 @@
+--!nocheck
+-- run.luau (lune) — headless unit tests for the ModularDungeon generation logic.
+-- Run from the project root:   lune run tests/run.luau
+-- Exits non-zero if any check fails, so it's CI/automation friendly.
+
+local process = require("@lune/process")
+local harness = require("./harness")
+
+local DoorMask = harness.load("DoorMask")
+local Config = harness.load("DungeonConfig")
+local Grid = harness.load("Grid")
+local RoomLibrary = harness.load("RoomLibrary")
+
+local N, E, S, W = DoorMask.N, DoorMask.E, DoorMask.S, DoorMask.W
+local bor = bit32.bor
+
+local passed, failed = 0, 0
+local function check(name: string, cond: boolean)
+	if cond then
+		passed += 1
+	else
+		failed += 1
+		print("  FAIL  " .. name)
+	end
+end
+
+local function section(title: string)
+	print("\n[" .. title .. "]")
+end
+
+----------------------------------------------------------------------
+section("DoorMask")
+----------------------------------------------------------------------
+check("rotateCW N->E", DoorMask.rotateCW(N, 1) == E)
+check("rotateCW E->S", DoorMask.rotateCW(E, 1) == S)
+check("rotateCW S->W", DoorMask.rotateCW(S, 1) == W)
+check("rotateCW W->N", DoorMask.rotateCW(W, 1) == N)
+check("rotateCW full turn", DoorMask.rotateCW(N, 4) == N)
+check("rotateCW 180", DoorMask.rotateCW(N, 2) == S)
+check("rotateCW straight invariant under 180", DoorMask.rotateCW(bor(N, S), 2) == bor(N, S))
+check("rotateCW straight N|S -> E|W", DoorMask.rotateCW(bor(N, S), 1) == bor(E, W))
+check("fromString N,E", DoorMask.fromString("N,E") == bor(N, E))
+check("fromString empty = sealed", DoorMask.fromString("") == 0)
+check("fromString tolerant of case/space", DoorMask.fromString(" w , n ") == bor(W, N))
+check("toString round-trip", DoorMask.fromString(DoorMask.toString(bor(N, E, W))) == bor(N, E, W))
+check("contains superset", DoorMask.contains(15, bor(N, S)) == true)
+check("contains rejects missing", DoorMask.contains(bor(N, E), 15) == false)
+check("extras = unwanted doors", DoorMask.extras(15, bor(N, S)) == bor(E, W))
+check("count cross = 4", DoorMask.count(15) == 4)
+check("count sealed = 0", DoorMask.count(0) == 0)
+
+----------------------------------------------------------------------
+section("Grid — full connectivity, types, masks")
+----------------------------------------------------------------------
+local n = Config.GRID_SIZE
+local centre = math.floor((n + 1) / 2)
+local g = Grid.build(harness.newRandom(1))
+
+check("boss anchor at block top-left", g.boss.row == centre - 1 and g.boss.col == centre - 1)
+check("boss occupies 4 cells", #g.bossCells == 4)
+do
+	local allBoss = true
+	for r = centre - 1, centre do
+		for c = centre - 1, centre do
+			local cell = g.cells[r][c]
+			if cell.roomType ~= "Boss" or not cell.isBoss then
+				allBoss = false
+			end
+		end
+	end
+	check("central 2x2 all boss", allBoss)
+end
+check("grid centre cell is boss", g.cells[centre][centre].isBoss == true)
+check("corner (1,1) opens E,S only", g.cells[1][1].mask == bor(E, S))
+check("corner (1,n) opens S,W only", g.cells[1][n].mask == bor(S, W))
+check("corner (n,1) opens N,E only", g.cells[n][1].mask == bor(N, E))
+check("corner (n,n) opens N,W only", g.cells[n][n].mask == bor(N, W))
+check("top edge (1,centre) opens E,S,W", g.cells[1][centre].mask == bor(E, S, W))
+check("interior centre opens all 4", g.cells[centre][centre].mask == 15)
+
+-- Exactly one entrance, and it sits on the perimeter.
+do
+	local entrances = 0
+	for r = 1, n do
+		for c = 1, n do
+			if g.cells[r][c].roomType == "Entrance" then
+				entrances += 1
+			end
+		end
+	end
+	local e = g.entrance
+	local onEdge = e.row == 1 or e.row == n or e.col == 1 or e.col == n
+	check("exactly one entrance", entrances == 1)
+	check("entrance on perimeter", onEdge)
+end
+
+-- Every cell carries an encounter tag and monster pool of the right shape.
+do
+	local ok = true
+	for r = 1, n do
+		for c = 1, n do
+			local cell = g.cells[r][c]
+			if type(cell.encounterTag) ~= "string" or type(cell.monsterPool) ~= "table" then
+				ok = false
+			end
+		end
+	end
+	check("every cell tagged with encounter + pool", ok)
+end
+
+----------------------------------------------------------------------
+section("Grid — reachability + determinism")
+----------------------------------------------------------------------
+-- BFS over open doorways: the entrance must reach the boss.
+local function reachable(cells, from, to): boolean
+	local dirs = {
+		{ dr = -1, dc = 0, bit = N },
+		{ dr = 0, dc = 1, bit = E },
+		{ dr = 1, dc = 0, bit = S },
+		{ dr = 0, dc = -1, bit = W },
+	}
+	local seen = { [from.row .. "," .. from.col] = true }
+	local stack = { from }
+	while #stack > 0 do
+		local c = table.remove(stack)
+		if c.row == to.row and c.col == to.col then
+			return true
+		end
+		for _, d in dirs do
+			if DoorMask.has(cells[c.row][c.col].mask, d.bit) then
+				local nr, nc = c.row + d.dr, c.col + d.dc
+				local key = nr .. "," .. nc
+				if cells[nr] and cells[nr][nc] and not seen[key] then
+					seen[key] = true
+					table.insert(stack, cells[nr][nc])
+				end
+			end
+		end
+	end
+	return false
+end
+check("entrance reaches boss", reachable(g.cells, g.entrance, g.boss))
+
+-- Same seed → identical layout (types, themes, masks).
+do
+	local a = Grid.build(harness.newRandom(42))
+	local b = Grid.build(harness.newRandom(42))
+	local identical = a.boss.row == b.boss.row and a.entrance.col == b.entrance.col
+	for r = 1, n do
+		for c = 1, n do
+			local ca, cb = a.cells[r][c], b.cells[r][c]
+			if ca.roomType ~= cb.roomType or ca.theme ~= cb.theme or ca.mask ~= cb.mask then
+				identical = false
+			end
+		end
+	end
+	check("same seed -> identical map", identical)
+
+	-- Different seed → (almost surely) a different layout.
+	local d = Grid.build(harness.newRandom(99999))
+	local anyDiff = false
+	for r = 1, n do
+		for c = 1, n do
+			if a.cells[r][c].theme ~= d.cells[r][c].theme then
+				anyDiff = true
+			end
+		end
+	end
+	check("different seed -> different map", anyDiff)
+end
+
+----------------------------------------------------------------------
+section("RoomLibrary.tryPick — rotation matching + fallback")
+----------------------------------------------------------------------
+local rng = harness.newRandom(7)
+
+-- Exact match under rotation: a T-room (N,E,S) should serve any 3-door request.
+do
+	local lib = { Normal = { { model = { Name = "T" }, baseMask = bor(N, E, S) } } }
+	local required = DoorMask.rotateCW(bor(N, E, S), 2) -- some rotated 3-door layout
+	local pick = RoomLibrary.tryPick(lib, "Normal", required, rng)
+	check("exact: pick returned", pick ~= nil)
+	check("exact: no extra doors", pick ~= nil and pick.extraMask == 0)
+	check(
+		"exact: rotation reproduces required",
+		pick ~= nil and DoorMask.rotateCW(bor(N, E, S), pick.rotationSteps) == required
+	)
+end
+
+-- Superset fallback: only a cross (all 4) is available for a 2-door request;
+-- it's used and the extra doors are reported for capping.
+do
+	local lib = { Normal = { { model = { Name = "Cross" }, baseMask = 15 } } }
+	local required = bor(N, S)
+	local pick = RoomLibrary.tryPick(lib, "Normal", required, rng)
+	check("fallback: pick returned", pick ~= nil)
+	check("fallback: extras are the unused doors", pick ~= nil and pick.extraMask == bor(E, W))
+	check("fallback: room actually covers the request", pick ~= nil and DoorMask.contains(15, required))
+end
+
+-- No room of that type → nil (so the Generator falls back to procedural).
+do
+	local pick = RoomLibrary.tryPick({}, "Ghost", bor(N, S), rng)
+	check("missing type -> nil", pick == nil)
+end
+
+----------------------------------------------------------------------
+section("Spawner — encounter planning")
+----------------------------------------------------------------------
+local Spawner = harness.load("Spawner")
+local srng = harness.newRandom(3)
+
+check("Safe → no monsters", #Spawner.planRoom("Safe", { "Zombie" }, srng) == 0)
+check("empty pool → no monsters", #Spawner.planRoom("Pack", {}, srng) == 0)
+
+do
+	local p = Spawner.planRoom("Pack", { "Zombie", "Mummy" }, srng)
+	check("Pack count within configured range", #p >= Config.SPAWN_COUNTS.Pack.min and #p <= Config.SPAWN_COUNTS.Pack.max)
+	local fromPool = true
+	for _, n in p do
+		if n ~= "Zombie" and n ~= "Mummy" then
+			fromPool = false
+		end
+	end
+	check("Pack monsters drawn from the pool", fromPool)
+end
+
+do
+	local p = Spawner.planRoom("Elite", { "Wraith" }, srng)
+	check("Elite leads with the elite", p[1] == "Wraith")
+	check("Elite has at least one add", #p >= 1 + Config.SPAWN_COUNTS.EliteAdds.min)
+end
+
+do
+	local p = Spawner.planRoom("Boss", { "Lich" }, srng)
+	check("Boss leads with the boss", p[1] == "Lich")
+	check("Boss has guards", #p >= 1 + Config.SPAWN_COUNTS.BossGuards.min)
+end
+
+check("specFor known monster uses its stats", Spawner.specFor("Lich").health == Config.MONSTER_STATS["Lich"].health)
+check("specFor unknown falls back to default", Spawner.specFor("Nonexistent").health == Config.MONSTER_DEFAULT.health)
+
+----------------------------------------------------------------------
+section("SpawnMath + loot rolls")
+----------------------------------------------------------------------
+local SpawnMath = harness.load("SpawnMath")
+local LootRoller = harness.load("LootRoller")
+local LootTables = harness.load("LootTables")
+
+do
+	local w = { Apple = 1, Pear = 1, Plum = 1 }
+	local a, b = harness.newRandom(5), harness.newRandom(5)
+	local same, valid = true, true
+	for _ = 1, 20 do
+		local x, y = SpawnMath.weightedPick(w, a), SpawnMath.weightedPick(w, b)
+		if x ~= y then
+			same = false
+		end
+		if x ~= "Apple" and x ~= "Pear" and x ~= "Plum" then
+			valid = false
+		end
+	end
+	check("weightedPick same seed → same sequence", same)
+	check("weightedPick only returns valid keys", valid)
+end
+check("weightedPick empty map → nil", SpawnMath.weightedPick({}, harness.newRandom(1)) == nil)
+check("weightedPick all-zero weights → nil", SpawnMath.weightedPick({ X = 0 }, harness.newRandom(1)) == nil)
+
+do
+	local drop = LootRoller.rollRarity("Common", harness.newRandom(9))
+	local ids = {}
+	for _, e in LootTables.tables.Common do
+		ids[e.id] = true
+	end
+	check("rollRarity returns a drop", drop ~= nil)
+	check("rollRarity id is from the table", drop ~= nil and ids[drop.id] == true)
+	check("rollRarity quantity >= 1", drop ~= nil and drop.quantity >= 1)
+end
+check("rollRarity unknown rarity → nil", LootRoller.rollRarity("Nope", harness.newRandom(1)) == nil)
+
+----------------------------------------------------------------------
+section("SpawnPlanner — fills, rules, determinism")
+----------------------------------------------------------------------
+local SpawnPlanner = harness.load("SpawnPlanner")
+local SpawnRules = harness.load("SpawnRules")
+
+local function normalMarkers()
+	return {
+		{ name = "Chest_A", type = "Chest" },
+		{ name = "Chest_B", type = "Chest" },
+		{ name = "Loot_A", type = "Loot" },
+		{ name = "Loot_B", type = "Loot" },
+		{ name = "Loot_C", type = "Loot" },
+		{ name = "Shrine_A", type = "Shrine" },
+		{ name = "Trap_A", type = "Trap" },
+		{ name = "Trap_B", type = "Trap" },
+	}
+end
+
+do
+	local rulesN = SpawnRules.forRoomType("Normal")
+	local f1 = SpawnPlanner.plan(normalMarkers(), rulesN, harness.newRandom(123))
+	local f2 = SpawnPlanner.plan(normalMarkers(), rulesN, harness.newRandom(123))
+	local same = #f1 == #f2
+	if same then
+		for i = 1, #f1 do
+			if f1[i].index ~= f2[i].index or f1[i].kind ~= f2[i].kind or f1[i].subtype ~= f2[i].subtype then
+				same = false
+			end
+		end
+	end
+	check("plan same seed → identical fills", same)
+end
+
+do
+	local rulesE = SpawnRules.forRoomType("Entrance")
+	local anyTrap = false
+	for seed = 1, 40 do
+		for _, f in SpawnPlanner.plan(normalMarkers(), rulesE, harness.newRandom(seed)) do
+			if f.kind == "Trap" then
+				anyTrap = true
+			end
+		end
+	end
+	check("Entrance never spawns traps", not anyTrap)
+end
+
+do
+	local rulesB = SpawnRules.forRoomType("Boss")
+	local bossMarkers = {
+		{ name = "Chest_Throne", type = "Chest" },
+		{ name = "Loot_L", type = "Loot" },
+		{ name = "Loot_R", type = "Loot" },
+	}
+	local alwaysGold = true
+	local chestWithLoot = nil
+	for seed = 1, 15 do
+		local hasGold = false
+		for _, f in SpawnPlanner.plan(bossMarkers, rulesB, harness.newRandom(seed)) do
+			if f.kind == "Chest" and f.subtype == "Gold" then
+				hasGold = true
+				chestWithLoot = f
+			end
+		end
+		if not hasGold then
+			alwaysGold = false
+		end
+	end
+	check("Boss always yields a Gold chest", alwaysGold)
+	check("Boss chest carries pre-rolled loot", chestWithLoot ~= nil and chestWithLoot.loot ~= nil and #chestWithLoot.loot >= 1)
+end
+
+do
+	local rulesN = SpawnRules.forRoomType("Normal")
+	local overMax = false
+	for seed = 1, 40 do
+		local counts = { Chest = 0, Loot = 0, Shrine = 0, Trap = 0 }
+		for _, f in SpawnPlanner.plan(normalMarkers(), rulesN, harness.newRandom(seed)) do
+			counts[f.kind] += 1
+		end
+		if counts.Chest > rulesN.Chest.max or counts.Loot > rulesN.Loot.max or counts.Trap > rulesN.Trap.max then
+			overMax = true
+		end
+	end
+	check("fills respect each type's max", not overMax)
+end
+
+----------------------------------------------------------------------
+print(string.format("\n%d passed, %d failed", passed, failed))
+if failed > 0 then
+	process.exit(1)
+end
