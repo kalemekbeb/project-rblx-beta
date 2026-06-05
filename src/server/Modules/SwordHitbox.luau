@@ -177,7 +177,9 @@ local function runSwing(attacker: Player, tool: Tool, swingDamageMult: number)
 		return
 	end
 
-	local weaponDamageMult = readMult(tool, "DamageMultiplier", 1) * swingDamageMult
+	-- Player buff: a Might shrine sets a temporary MightMultiplier attribute.
+	local mightMult        = (attacker:GetAttribute("MightMultiplier") :: number?) or 1
+	local weaponDamageMult = readMult(tool, "DamageMultiplier", 1) * swingDamageMult * mightMult
 	local weaponReachMult  = readMult(tool, "ReachMultiplier", 1)
 	local maxReach         = Config.SWORD.SEGMENT_RAY_LENGTH * weaponReachMult
 

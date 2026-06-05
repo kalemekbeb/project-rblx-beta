@@ -25,8 +25,8 @@ Config.DUNGEON = {
 }
 
 Config.DARKNESS = {
-	START_DELAY = 8,
-	SHRINK_RATE = 0.8,
+	START_DELAY = 30,          -- grace period before the zone starts closing (was 8) — time to find the centre
+	SHRINK_RATE = 0.2,         -- studs/tick the zone contracts (was 0.8) — much slower so the 5×5 is crossable
 	KILL_CHECK_INTERVAL = 0.2,
 	DOT_DAMAGE = 2,             -- damage per tick; 10 dmg/sec → ~10s TTK at 100hp
 	INITIAL_OFFSET = -15,       -- legacy wall value; kept for reference
@@ -34,6 +34,16 @@ Config.DARKNESS = {
 	SHRINK_TOWARD_EXIT = true,  -- circle collapses toward exit tile each tick
 	INITIAL_RADIUS_BUFFER = 20, -- studs added beyond exit distance so exit starts inside zone
 	MIN_RADIUS = Config.DUNGEON.TILE_SIZE / 2, -- zone stops shrinking at the win room's inscribed radius
+}
+
+Config.MODULAR_DUNGEON = {
+	-- How the modular dungeon participates:
+	--   "runs"       — GameManager builds the modular dungeon each run and drives
+	--                  the full loop (spawn → monsters → escape → darkness). ← default
+	--   "standalone" — auto-build on server start and let players free-roam it
+	--                  (no run loop, no darkness) for look-and-feel testing.
+	--   "off"        — ignore the modular dungeon; use the legacy 3×3 generator.
+	MODE = "runs",
 }
 
 Config.GAME = {
