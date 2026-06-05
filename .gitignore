@@ -11,8 +11,19 @@
 
 sourcemap.json
 
-# Local Claude Code settings (machine-specific permission allowlist / paths)
-.claude/settings.local.json
+# Wally-installed dependencies — reproduce with `wally install`
+# (exact versions are pinned in wally.lock, which IS committed)
+/Packages/
+
+# Claude Code workflow files (not part of the game)
+.claude/
+CLAUDE.md
+
+# Design/planning notes and generated playtest output (not part of the game)
+goal_part2_stats_system.md
+notes/
+playtest_report.md
+playtest_results.json
 
 # Personal / non-project files that shouldn't ship in the repo
 *.pdf
