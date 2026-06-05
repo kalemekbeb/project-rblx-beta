@@ -10,3 +10,10 @@
 .vscode/
 
 sourcemap.json
+
+# Local Claude Code settings (machine-specific permission allowlist / paths)
+.claude/settings.local.json
+
+# Personal / non-project files that shouldn't ship in the repo
+*.pdf
+message.txt
