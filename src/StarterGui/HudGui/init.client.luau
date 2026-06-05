@@ -358,70 +358,169 @@ makeLabel(
 	Enum.TextXAlignment.Left
 )
 
--- ── Dungeon layout on minimap ─────────────────────────────────────────────
--- The dungeon is always a fixed 3×3 grid. Room centers in world space:
---   colToX(col) = col * 40       → col 0=0, 1=40, 2=80
---   rowToZ(row) = (row-1) * 40   → row 0=-40, 1=0, 2=40
--- World view mapped onto the minimap: X [-20, 100], Z [-60, 60] (range 120).
-local MAP_MIN_X   = -20
-local MAP_MIN_Z   = -60
-local MAP_RANGE   = 120   -- same on both axes so the grid stays square
+-- ── Dungeon layout on minimap (data-driven from Workspace.Dungeon) ──────────
+-- Reads each placed room's GridRow / GridCol / RoomType / Doors attributes (set
+-- by the ModularDungeon generator) so the map always matches the actual random
+-- layout, and rebuilds whenever a new dungeon appears.
+minimap.ClipsDescendants = true
 
-local TILE_SIZE   = 30
-local CORR_LEN    = 10
-local STRIDE      = TILE_SIZE + CORR_LEN   -- 40 studs between room centres
+local DUN_DEFAULT_GRID = 5
+local DUN_DEFAULT_ROOM = 34
 
-local UV_ROOM     = TILE_SIZE / MAP_RANGE   -- 0.25 — room side in UV space
-local UV_CORR_LEN = CORR_LEN  / MAP_RANGE   -- 0.083 — corridor length
-local UV_CORR_W   = 6         / MAP_RANGE   -- 0.050 — corridor width
+-- World→UV mapping, refreshed on each (re)build; the live player dot reads these.
+local mapMinX  = -DUN_DEFAULT_ROOM / 2
+local mapMinZ  = -DUN_DEFAULT_ROOM / 2
+local mapRange = DUN_DEFAULT_GRID * DUN_DEFAULT_ROOM
 
-local C_ROOM   = Color3.fromRGB(65,  58, 50)
-local C_EXIT   = Color3.fromRGB(95,  78, 22)
-local C_CORR   = Color3.fromRGB(48,  43, 36)
+local C_ROOM     = Color3.fromRGB(72, 64, 54)
+local C_ENTRANCE = Color3.fromRGB(70, 165, 95)
+local C_BOSS     = Color3.fromRGB(180, 60, 60)
+local C_TREASURE = Color3.fromRGB(200, 165, 60)
+local C_CONN     = Color3.fromRGB(45, 41, 34)
+local C_EXIT     = Color3.fromRGB(70, 130, 235) -- escape hatch marker (blue)
+
+local DIR_BITS = { N = 1, E = 2, S = 4, W = 8 }
 
 local function worldToUV(wx: number, wz: number): (number, number)
-	return (wx - MAP_MIN_X) / MAP_RANGE,
-	       (wz - MAP_MIN_Z) / MAP_RANGE
+	return (wx - mapMinX) / mapRange, (wz - mapMinZ) / mapRange
 end
 
-local function drawTile(u: number, v: number, uw: number, vh: number, color: Color3)
+local function colorForType(roomType): Color3
+	if roomType == "Entrance" then
+		return C_ENTRANCE
+	elseif roomType == "Boss" then
+		return C_BOSS
+	elseif roomType == "Treasure" then
+		return C_TREASURE
+	end
+	return C_ROOM
+end
+
+-- Parse a "Doors" attribute string ("N,E") into an N=1/E=2/S=4/W=8 bit mask.
+local function parseDoors(text): number
+	local mask = 0
+	if typeof(text) == "string" then
+		for tok in string.gmatch(text, "[^,]+") do
+			local bit = DIR_BITS[string.upper((string.gsub(tok, "%s", "")))]
+			if bit then
+				mask = bit32.bor(mask, bit)
+			end
+		end
+	end
+	return mask
+end
+
+local layoutTiles: { GuiObject } = {}
+
+local function drawTile(u: number, v: number, uw: number, vh: number, color: Color3, z: number)
 	local f = Instance.new("Frame")
 	f.AnchorPoint        = Vector2.new(0.5, 0.5)
 	f.Position           = UDim2.new(u, 0, v, 0)
 	f.Size               = UDim2.new(uw, 0, vh, 0)
 	f.BackgroundColor3   = color
 	f.BorderSizePixel    = 0
+	f.ZIndex             = z
 	f.Parent             = minimap
+	table.insert(layoutTiles, f)
 end
 
--- 9 rooms
-for row = 0, 2 do
-	for col = 0, 2 do
-		local wx = col * STRIDE
-		local wz = (row - 1) * STRIDE
-		local u, v = worldToUV(wx, wz)
-		drawTile(u, v, UV_ROOM, UV_ROOM, (row == 1 and col == 1) and C_EXIT or C_ROOM)
+local function buildMinimap(dungeon: Instance?)
+	for _, f in layoutTiles do
+		f:Destroy()
+	end
+	table.clear(layoutTiles)
+	if not dungeon then
+		return
+	end
+
+	local grid = dungeon:GetAttribute("GridSize")
+	local roomSize = dungeon:GetAttribute("RoomSize")
+	grid = (typeof(grid) == "number") and grid or DUN_DEFAULT_GRID
+	roomSize = (typeof(roomSize) == "number") and roomSize or DUN_DEFAULT_ROOM
+
+	mapRange = grid * roomSize
+	mapMinX = -roomSize / 2
+	mapMinZ = -roomSize / 2
+
+	local uvRoom    = (roomSize * 0.8) / mapRange
+	local uvConnLen = (roomSize * 0.28) / mapRange
+	local uvConnW   = (roomSize * 0.16) / mapRange
+
+	for _, model in dungeon:GetChildren() do
+		if model:IsA("Model") then
+			local row = model:GetAttribute("GridRow")
+			local col = model:GetAttribute("GridCol")
+			if typeof(row) == "number" and typeof(col) == "number" then
+				-- Multi-cell rooms (the 2×2 boss lair) draw as one bigger tile.
+				local spanR = model:GetAttribute("RoomSpanRows")
+				local spanC = model:GetAttribute("RoomSpanCols")
+				spanR = (typeof(spanR) == "number") and spanR or 1
+				spanC = (typeof(spanC) == "number") and spanC or 1
+				local wx = (col - 1 + (spanC - 1) / 2) * roomSize
+				local wz = (row - 1 + (spanR - 1) / 2) * roomSize
+				-- Door connectors, drawn once per shared edge (only E and S) for
+				-- single-cell rooms; the big boss tile abuts its neighbours directly.
+				if spanR == 1 and spanC == 1 then
+					local mask = parseDoors(model:GetAttribute("Doors"))
+					if bit32.band(mask, DIR_BITS.E) ~= 0 then
+						local cu, cv = worldToUV(wx + roomSize / 2, wz)
+						drawTile(cu, cv, uvConnLen, uvConnW, C_CONN, 2)
+					end
+					if bit32.band(mask, DIR_BITS.S) ~= 0 then
+						local cu, cv = worldToUV(wx, wz + roomSize / 2)
+						drawTile(cu, cv, uvConnW, uvConnLen, C_CONN, 2)
+					end
+				end
+				local u, v = worldToUV(wx, wz)
+				drawTile(u, v, uvRoom * spanC, uvRoom * spanR, colorForType(model:GetAttribute("RoomType")), 3)
+				-- Blue square marks the room holding the escape hatch.
+				if model:GetAttribute("HasExit") then
+					drawTile(u, v, uvRoom * 0.45, uvRoom * 0.45, C_EXIT, 5)
+				end
+			end
+		end
+	end
+
+	local mapTag = minimap:FindFirstChild("MapTag")
+	if mapTag and mapTag:IsA("GuiObject") then
+		mapTag.ZIndex = 20
 	end
 end
 
--- 6 horizontal corridors (3 rows × 2 gaps each)
-for row = 0, 2 do
-	for col = 0, 1 do
-		local wx = col * STRIDE + TILE_SIZE / 2 + CORR_LEN / 2
-		local wz = (row - 1) * STRIDE
-		local u, v = worldToUV(wx, wz)
-		drawTile(u, v, UV_CORR_LEN, UV_CORR_W, C_CORR)
+-- Build now if a dungeon already exists, and rebuild when one (re)appears or
+-- streams its rooms in. A one-frame debounce avoids rebuilding 25× on join.
+local rebuildScheduled = false
+local function scheduleRebuild(dungeon: Instance)
+	if rebuildScheduled then
+		return
 	end
+	rebuildScheduled = true
+	task.defer(function()
+		rebuildScheduled = false
+		buildMinimap(dungeon)
+	end)
 end
 
--- 6 vertical corridors (3 cols × 2 gaps each)
-for col = 0, 2 do
-	for row = 0, 1 do
-		local wx = col * STRIDE
-		local wz = (row - 1) * STRIDE + TILE_SIZE / 2 + CORR_LEN / 2
-		local u, v = worldToUV(wx, wz)
-		drawTile(u, v, UV_CORR_W, UV_CORR_LEN, C_CORR)
+local function watchDungeon(dungeon: Instance)
+	buildMinimap(dungeon)
+	dungeon.ChildAdded:Connect(function()
+		scheduleRebuild(dungeon)
+	end)
+	dungeon.ChildRemoved:Connect(function()
+		scheduleRebuild(dungeon)
+	end)
+end
+
+do
+	local existing = workspace:FindFirstChild("Dungeon")
+	if existing then
+		watchDungeon(existing)
 	end
+	workspace.ChildAdded:Connect(function(child)
+		if child.Name == "Dungeon" then
+			watchDungeon(child)
+		end
+	end)
 end
 
 -- Player dot and direction arrow — created last so they render above the layout
@@ -444,6 +543,10 @@ local dirArrow = makeFrame(
 	UDim2.new(0, 2, 0, 8),
 	Color3.fromRGB(255, 100, 100)
 )
+
+-- Keep the player marker above the layout tiles.
+playerDot.ZIndex = 20
+dirArrow.ZIndex = 21
 
 -- ─────────────────────────────────────────
 -- LIVE UPDATES
