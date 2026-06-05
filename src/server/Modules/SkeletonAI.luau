@@ -74,6 +74,13 @@ local function runSkeletonAI(model: Model)
 		return
 	end
 
+	-- Per-instance combat stats (set by the modular MonsterFactory), falling back
+	-- to the global Config.SKELETON values for plain skeletons.
+	local atkDamage = (model:GetAttribute("AttackDamage") :: number?) or Config.SKELETON.ATTACK_DAMAGE
+	local atkCooldown = (model:GetAttribute("AttackCooldown") :: number?) or Config.SKELETON.ATTACK_COOLDOWN
+	local aggroRange = (model:GetAttribute("AggroRange") :: number?) or Config.SKELETON.AGGRO_RANGE
+	local atkRange = (model:GetAttribute("AttackRange") :: number?) or Config.SKELETON.ATTACK_RANGE
+
 	local walkTrack = loadAnim(humanoid, Config.SKELETON.WALK_ANIM_ID)
 	walkTrack.Looped = true
 
@@ -101,7 +108,7 @@ local function runSkeletonAI(model: Model)
 	})
 
 	while not isDead and model.Parent do
-		local target, dist = findNearestPlayer(hrp.Position, Config.SKELETON.AGGRO_RANGE)
+		local target, dist = findNearestPlayer(hrp.Position, aggroRange)
 
 		if not target then
 			walkTrack:Stop()
@@ -115,7 +122,7 @@ local function runSkeletonAI(model: Model)
 			continue
 		end
 
-		if dist <= Config.SKELETON.ATTACK_RANGE and not isAttacking then
+		if dist <= atkRange and not isAttacking then
 			-- In melee range: stop moving and attack
 			humanoid:MoveTo(hrp.Position)
 			walkTrack:Stop()
@@ -132,7 +139,7 @@ local function runSkeletonAI(model: Model)
 				end
 				local currentDist = (hrp.Position - targetHRP.Position).Magnitude
 				-- 30% leniency window so a player backstepping just barely still registers
-				if currentDist > Config.SKELETON.ATTACK_RANGE * 1.3 then
+				if currentDist > atkRange * 1.3 then
 					return
 				end
 				local targetHum = target:FindFirstChildOfClass("Humanoid")
@@ -140,11 +147,11 @@ local function runSkeletonAI(model: Model)
 					-- Routed through PlayerLoadout so the victim's armour
 					-- damageMultiplier applies. For non-player victims this
 					-- just falls through to plain TakeDamage.
-					PlayerLoadout.applyDamage(targetHum, Config.SKELETON.ATTACK_DAMAGE)
+					PlayerLoadout.applyDamage(targetHum, atkDamage)
 				end
 			end)
 
-			task.wait(Config.SKELETON.ATTACK_COOLDOWN)
+			task.wait(atkCooldown)
 			isAttacking = false
 		else
 			-- Outside attack range: pathfind toward the player
@@ -163,7 +170,7 @@ local function runSkeletonAI(model: Model)
 					end
 					-- Re-check range each waypoint so the skeleton switches to attack ASAP
 					local currentDist = (hrp.Position - targetHRP.Position).Magnitude
-					if currentDist <= Config.SKELETON.ATTACK_RANGE then
+					if currentDist <= atkRange then
 						break
 					end
 					humanoid:MoveTo(wp.Position)

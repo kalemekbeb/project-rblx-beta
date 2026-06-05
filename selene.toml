@@ -1,1 +1,4 @@
 std = "roblox"
+
+# Lune test scripts use lune globals (process, @lune/* requires), not Roblox std.
+exclude = ["tests/**/*"]

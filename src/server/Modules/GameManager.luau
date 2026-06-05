@@ -29,6 +29,29 @@ local Config  = require(Shared:WaitForChild("Config"))
 
 local SwordHitbox = require(script.Parent:WaitForChild("SwordHitbox"))
 
+-- Modular dungeon bridge. When MODE == "runs", GameManager builds and drives the
+-- new ServerScriptService/Server/ModularDungeon instead of the legacy generator.
+local ServerScriptService = game:GetService("ServerScriptService")
+local USE_MODULAR = Config.MODULAR_DUNGEON ~= nil and Config.MODULAR_DUNGEON.MODE == "runs"
+
+local _modularGen: any = nil
+local _modularSpawner: any = nil
+local function modularFolder(): Instance
+	return ServerScriptService:WaitForChild("Server"):WaitForChild("ModularDungeon")
+end
+local function modularGen(): any
+	if not _modularGen then
+		_modularGen = require((modularFolder() :: any):WaitForChild("Generator"))
+	end
+	return _modularGen
+end
+local function modularSpawner(): any
+	if not _modularSpawner then
+		_modularSpawner = require((modularFolder() :: any):WaitForChild("Spawner"))
+	end
+	return _modularSpawner
+end
+
 -- DataStore handles are optional: in Studio without API services they throw at
 -- construction, which would kill the entire module. Guard so the run loop still
 -- works for offline testing; saveRunStats no-ops when these are nil.
@@ -150,6 +173,21 @@ end
 -- params: none
 -- returns: DungeonGenResult — the entrance CFrame and (optionally) the exit Part
 local function generateDungeon(): DungeonGenResult
+	if USE_MODULAR then
+		local ok, result = pcall(function()
+			return modularGen().build()
+		end)
+		if ok and type(result) == "table" and typeof(result.spawnCFrame) == "CFrame" then
+			return {
+				spawnCFrame = result.spawnCFrame,
+				exitPart = result.exitPart,
+				wallStartCFrame = nil,
+			}
+		end
+		warn("[GameManager] Modular dungeon build failed — using a bare spawn.")
+		return { spawnCFrame = LOBBY_SPAWN_CFRAME, exitPart = nil }
+	end
+
 	local mod = tryRequireSibling("DungeonGenerator")
 	if mod and type(mod.generate) == "function" then
 		local ok, result = pcall(mod.generate)
@@ -166,6 +204,16 @@ end
 -- Call DungeonGenerator.destroy() and resetLighting() if they exist. No-op otherwise.
 -- Both happen in CLEANUP so the lobby returns to default lighting between runs.
 local function cleanupDungeon()
+	if USE_MODULAR then
+		pcall(function()
+			modularGen().destroy()
+		end)
+		pcall(function()
+			modularGen().resetLighting()
+		end)
+		return
+	end
+
 	local mod = tryRequireSibling("DungeonGenerator")
 	if not mod then
 		return
@@ -182,6 +230,13 @@ end
 -- Invoked from doRun() right after generation so the dungeon atmosphere applies
 -- before players are teleported in.
 local function setDungeonLighting()
+	if USE_MODULAR then
+		pcall(function()
+			modularGen().applyLighting()
+		end)
+		return
+	end
+
 	local mod = tryRequireSibling("DungeonGenerator")
 	if mod and type(mod.setDungeonLighting) == "function" then
 		pcall(mod.setDungeonLighting)
@@ -455,6 +510,16 @@ local function doRun(): RunResult
 
 	hookDisconnects(runDoneSignal)
 
+	-- Populate the dungeon with monsters read from the room tags (modular only).
+	if USE_MODULAR then
+		local dungeonFolder = Workspace:FindFirstChild("Dungeon")
+		if dungeonFolder then
+			pcall(function()
+				modularSpawner().spawnForDungeon(dungeonFolder, Random.new())
+			end)
+		end
+	end
+
 	local exitPos = dungeon.exitPart and dungeon.exitPart.Position or dungeon.spawnCFrame.Position
 	startDarkness(dungeon.spawnCFrame.Position, exitPos)
 
@@ -682,6 +747,38 @@ function GameManager.init()
 
 	RunEndedEvent = getOrCreateSharedRemote("RunEndedEvent")
 	RunStateChangedEvent = getOrCreateSharedRemote("RunStateChanged")
+
+	-- Look-and-feel mode: let the new ModularDungeon own Workspace/Dungeon and just
+	-- drop players into it. We skip the entire run loop (and therefore the old
+	-- dungeon build + darkness), so nothing overwrites the modular layout. Set
+	-- Config.MODULAR_DUNGEON.MODE = "runs" for the full game loop instead.
+	if Config.MODULAR_DUNGEON and Config.MODULAR_DUNGEON.MODE == "standalone" then
+		Players.CharacterAutoLoads = false
+		local function freeRoam(player: Player)
+			-- Wait briefly for the modular dungeon to publish its entrance spawn.
+			local spawnCF: CFrame? = nil
+			for _ = 1, 50 do
+				local attr = Workspace:GetAttribute("ModularDungeonSpawn")
+				if typeof(attr) == "CFrame" then
+					spawnCF = attr
+					break
+				end
+				task.wait(0.1)
+			end
+			player:LoadCharacter()
+			local char = player.Character or player.CharacterAdded:Wait()
+			if char and spawnCF then
+				char:PivotTo(spawnCF)
+			end
+		end
+		Players.PlayerAdded:Connect(freeRoam)
+		for _, p in ipairs(Players:GetPlayers()) do
+			task.spawn(freeRoam, p)
+		end
+		setState(STATE.WAITING)
+		print("[GameManager] MODE=standalone — modular dungeon look-and-feel mode; run loop disabled.")
+		return
+	end
 
 	-- Disable auto-load so arriving players don't briefly spawn at the world
 	-- origin / on the default baseplate. We manually LoadCharacter + pivot them

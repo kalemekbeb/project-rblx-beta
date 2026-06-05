@@ -14,6 +14,12 @@ local ReplicatedStorage  = game:GetService("ReplicatedStorage")
 local Shared  = ReplicatedStorage:WaitForChild("Shared")
 local Config  = require(Shared:WaitForChild("Config"))
 
+-- The modular dungeon has its own tag-driven spawner (Spawner.luau). When it's
+-- active, this legacy 3×3 wave spawner stands down so the two don't conflict.
+if Config.MODULAR_DUNGEON and Config.MODULAR_DUNGEON.MODE ~= "off" then
+	return
+end
+
 -- Wave-spawn tuning
 local WAVE_INTERVAL_MIN = 2   -- seconds between waves (inclusive)
 local WAVE_INTERVAL_MAX = 5
