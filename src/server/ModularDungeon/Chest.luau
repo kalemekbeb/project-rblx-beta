@@ -1,13 +1,14 @@
 --!strict
 -- Chest.luau (ModuleScript)
--- Spawns an interactable chest and wires its open behaviour, SERVER-SIDE. The
--- loot is PRE-ROLLED during generation (so it's seed-deterministic) and passed
--- in; opening just awards it. Locked chests require a held "Pick Lock" first.
+-- Spawns an interactable chest, SERVER-SIDE. The loot is PRE-ROLLED during
+-- generation (seed-deterministic) and registered with ChestService. Opening the
+-- chest pops the chest menu (handled by ChestService + the client) rather than
+-- dumping loot straight into the bag. Locked chests need a held "Pick Lock" first.
 
 local TweenService = game:GetService("TweenService")
 
 local ChestTypes = require(script.Parent.ChestTypes)
-local Rewards = require(script.Parent.Rewards)
+local ChestService = require(script.Parent.ChestService)
 
 local Chest = {}
 
@@ -44,22 +45,22 @@ function Chest.spawn(parent: Instance, cf: CFrame, tierName: string, tierData: a
 	band.CanCollide = false
 	model.PrimaryPart = base
 
-	local opened = false
+	-- Register the loot; the service owns the contents from here.
+	local key = ChestService.register(model, tierName, loot)
+
 	local unlocked = not tierData.locked
+	local lidOpened = false
 
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ObjectText = tierName .. " Chest"
 	prompt.ActionText = unlocked and "Open" or "Pick Lock"
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.HoldDuration = unlocked and 0 or ChestTypes.LOCKPICK_TIME
-	prompt.MaxActivationDistance = 7
+	prompt.MaxActivationDistance = 8
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = base
 
 	prompt.Triggered:Connect(function(player: Player)
-		if opened then
-			return
-		end
 		-- First interaction on a locked chest just picks the lock.
 		if not unlocked then
 			unlocked = true
@@ -67,17 +68,15 @@ function Chest.spawn(parent: Instance, cf: CFrame, tierName: string, tierData: a
 			prompt.HoldDuration = 0
 			return
 		end
-		opened = true
-		prompt.Enabled = false
-
-		-- Swing the lid open (hinge on the back edge).
-		local hinge = cf * CFrame.new(0, size.Y * 0.7, -size.Z / 2)
-		local localLid = hinge:ToObjectSpace(lid.CFrame)
-		local openCFrame = hinge * CFrame.Angles(-math.rad(100), 0, 0) * localLid
-		TweenService:Create(lid, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { CFrame = openCFrame }):Play()
-
-		-- Award the pre-rolled loot (server-authoritative).
-		Rewards.giveAll(player, loot)
+		-- Swing the lid open once (cosmetic); the menu can be reopened freely.
+		if not lidOpened then
+			lidOpened = true
+			local hinge = cf * CFrame.new(0, size.Y * 0.7, -size.Z / 2)
+			local localLid = hinge:ToObjectSpace(lid.CFrame)
+			local openCFrame = hinge * CFrame.Angles(-math.rad(100), 0, 0) * localLid
+			TweenService:Create(lid, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { CFrame = openCFrame }):Play()
+		end
+		ChestService.open(player, key)
 	end)
 
 	model.Parent = parent

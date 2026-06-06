@@ -121,6 +121,12 @@ local activeWeapon = "Weapon1"
 local lastBank = "A"
 local holdingConsumable = false
 
+-- Chest-loot mode: opening a chest slides the bag left and shows the chest in the
+-- middle (no character/equipment view). Forward hooks so the TAB handler (defined
+-- below) can close it; the implementation is appended at the end of the file.
+local chestMode = false
+local exitChestMode: (() -> ())? = nil
+
 -- ── GUI root ─────────────────────────────────────────────────────────────────
 local gui           = Instance.new("ScreenGui")
 gui.Name            = "InventoryUI"
@@ -343,8 +349,13 @@ local function endDrag()
 	local from = drag.from
 	local dest = hoverTarget
 	drag.from = nil
-	if not from or not dest or dest.key == from.key then return end
-	invoke({ type = "move", from = from.ref, to = dest.ref })
+	-- Dropped on a real, different slot → move there. Dropped on nothing (or the
+	-- same slot) → the item stays put. Either way re-render so a half-finished
+	-- drag never leaves an item looking like it vanished.
+	if from and dest and dest.key ~= from.key then
+		invoke({ type = "move", from = from.ref, to = dest.ref })
+	end
+	render()
 end
 
 -- Wire each slot button: hover tracking + press handlers.
@@ -390,7 +401,16 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	local kc = input.KeyCode
 
 	if kc == K.ToggleInv then
+		-- While a chest is open, TAB does nothing (the chest uses ESC / Close /
+		-- walk-away). This keeps it from fighting the stat panel's TAB toggle and
+		-- leaves the normal TAB menu completely unchanged.
+		if chestMode then return end
 		if not UserInputService:GetFocusedTextBox() then setOpen(not isOpen) end
+		return
+	end
+
+	if kc == Enum.KeyCode.Escape and chestMode and exitChestMode then
+		exitChestMode()
 		return
 	end
 
@@ -424,9 +444,327 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 	end
 end)
 
+-- Releasing the mouse outside the window doesn't fire InputEnded, so cancel any
+-- in-progress drag on focus loss — the item snaps back to its slot.
+UserInputService.WindowFocusReleased:Connect(function()
+	if drag.active then
+		drag.active = false
+		ghost.Visible = false
+		render()
+	end
+end)
+
 -- ── Sync ─────────────────────────────────────────────────────────────────────
 InventorySync.OnClientEvent:Connect(function(p: any)
 	if type(p) ~= "table" then return end
 	payload = p
 	render()
+end)
+
+-- ══════════════════════════════════════════════════════════════════════════════
+-- CHEST LOOT MODE
+-- Opening a chest slides the bag to the left (equipment hidden) and shows the
+-- chest contents in the middle. Take items by clicking them, dragging them onto
+-- the bag, or hitting Take All. Coins were already auto-collected server-side.
+-- ══════════════════════════════════════════════════════════════════════════════
+
+-- Elements only shown in the normal (full) bag view — hidden in chest mode.
+local normalOnly: { GuiObject } = {}
+for _, t in pairs(slotsByKey) do
+	if t.ref.zone == "equip" or t.ref.zone == "quick" then
+		table.insert(normalOnly, t.button)
+	end
+end
+for _, ch in ipairs(panel:GetChildren()) do
+	if ch:IsA("TextLabel") and (ch.Text == "BANK A" or ch.Text == "BANK B") then
+		table.insert(normalOnly, ch)
+	end
+end
+
+-- "BAG" header shown above the grid only in chest mode.
+local bagTitle = Instance.new("TextLabel")
+bagTitle.Position = UDim2.fromOffset(22, 12)
+bagTitle.Size = UDim2.fromOffset(200, 24)
+bagTitle.BackgroundTransparency = 1
+bagTitle.Font = Enum.Font.GothamBold
+bagTitle.TextSize = 18
+bagTitle.Text = "BAG"
+bagTitle.TextColor3 = COL.text
+bagTitle.TextXAlignment = Enum.TextXAlignment.Left
+bagTitle.Visible = false
+bagTitle.Parent = panel
+
+-- Reposition the grid slots to a new origin (top-left corner of the first cell).
+local function layoutGrid(ox: number, oy: number)
+	for i = 1, InventoryConfig.GRID_SLOTS do
+		local t = slotsByKey[refKey("grid", i)]
+		if t then
+			local col = (i - 1) % InventoryConfig.GRID_WIDTH
+			local row = math.floor((i - 1) / InventoryConfig.GRID_WIDTH)
+			t.button.Position = UDim2.fromOffset(ox + col * (GRID_CELL + GRID_GAP), oy + row * (GRID_CELL + GRID_GAP))
+		end
+	end
+end
+
+-- ── Chest panel (centre) ─────────────────────────────────────────────────────
+local CHEST_COLS, CHEST_ROWS = 3, 4
+local CHEST_CELL, CHEST_GAP = 56, 8
+
+local chestPanel = Instance.new("Frame")
+chestPanel.AnchorPoint = Vector2.new(0.5, 0.5)
+chestPanel.Position = UDim2.new(0.5, 140, 0.5, 0)
+chestPanel.Size = UDim2.fromOffset(340, 430)
+chestPanel.BackgroundColor3 = COL.panel
+chestPanel.BorderSizePixel = 0
+chestPanel.Visible = false
+chestPanel.Parent = gui
+Instance.new("UICorner", chestPanel).CornerRadius = UDim.new(0, 8)
+do
+	local s = Instance.new("UIStroke")
+	s.Thickness = 1; s.Color = COL.slotBorder; s.Transparency = 0.5; s.Parent = chestPanel
+end
+
+local chestTitle = Instance.new("TextLabel")
+chestTitle.Position = UDim2.fromOffset(16, 12)
+chestTitle.Size = UDim2.new(1, -32, 0, 26)
+chestTitle.BackgroundTransparency = 1
+chestTitle.Font = Enum.Font.GothamBold
+chestTitle.TextSize = 18
+chestTitle.Text = "Chest"
+chestTitle.TextColor3 = COL.text
+chestTitle.TextXAlignment = Enum.TextXAlignment.Left
+chestTitle.Parent = chestPanel
+
+-- Chest slot grid + interaction state.
+type ChestSlot = { button: TextButton, sil: Frame, count: TextLabel }
+local chestSlots: { ChestSlot } = {}
+local chestKey: string? = nil
+local chestItems: { { defId: string, count: number } } = {}
+local chestPosition: Vector3? = nil
+local chestDragIndex: number? = nil
+local chestHoverIndex: number? = nil
+local ChestActionRemote: RemoteFunction? = nil
+
+local function chestInvoke(action: any)
+	if not ChestActionRemote then return end
+	task.spawn(function()
+		(ChestActionRemote :: RemoteFunction):InvokeServer(action)
+	end)
+end
+
+do
+	local gridW = CHEST_COLS * CHEST_CELL + (CHEST_COLS - 1) * CHEST_GAP
+	local startX = math.floor((340 - gridW) / 2)
+	local startY = 48
+	for i = 1, CHEST_COLS * CHEST_ROWS do
+		local col = (i - 1) % CHEST_COLS
+		local row = math.floor((i - 1) / CHEST_COLS)
+		local button = Instance.new("TextButton")
+		button.Position = UDim2.fromOffset(startX + col * (CHEST_CELL + CHEST_GAP), startY + row * (CHEST_CELL + CHEST_GAP))
+		button.Size = UDim2.fromOffset(CHEST_CELL, CHEST_CELL)
+		button.BackgroundColor3 = COL.slot
+		button.BorderSizePixel = 0
+		button.AutoButtonColor = false
+		button.Text = ""
+		button.Parent = chestPanel
+		Instance.new("UICorner", button).CornerRadius = UDim.new(0, 5)
+		local st = Instance.new("UIStroke")
+		st.Thickness = 1; st.Color = COL.slotBorder; st.Transparency = 0.35; st.Parent = button
+
+		local sil = Instance.new("Frame")
+		sil.AnchorPoint = Vector2.new(0.5, 0.5)
+		sil.Position = UDim2.fromScale(0.5, 0.5)
+		sil.Size = UDim2.new(1, -16, 1, -16)
+		sil.BackgroundTransparency = 1
+		sil.Parent = button
+
+		local count = Instance.new("TextLabel")
+		count.AnchorPoint = Vector2.new(1, 1)
+		count.Position = UDim2.new(1, -3, 1, -1)
+		count.Size = UDim2.new(1, -4, 0, 16)
+		count.BackgroundTransparency = 1
+		count.Font = Enum.Font.GothamBold
+		count.TextSize = 13
+		count.Text = ""
+		count.TextColor3 = COL.text
+		count.TextXAlignment = Enum.TextXAlignment.Right
+		count.TextYAlignment = Enum.TextYAlignment.Bottom
+		count.Parent = button
+
+		local slotIndex = i
+		button.MouseEnter:Connect(function() chestHoverIndex = slotIndex end)
+		button.MouseLeave:Connect(function() if chestHoverIndex == slotIndex then chestHoverIndex = nil end end)
+		button.MouseButton1Down:Connect(function()
+			if chestItems[slotIndex] then
+				chestDragIndex = slotIndex
+				local def = InventoryConfig.byId[chestItems[slotIndex].defId]
+				drawSilhouette(ghostSil, def and def.category, COL.silFill)
+				ghost.BackgroundColor3 = def and def.color:Lerp(COL.header, 0.55) or COL.header
+				ghost.Visible = true
+			end
+		end)
+
+		chestSlots[i] = { button = button, sil = sil, count = count }
+	end
+end
+
+-- Take All / Close buttons.
+local function chestButton(text: string, x: number, w: number): TextButton
+	local b = Instance.new("TextButton")
+	b.Position = UDim2.fromOffset(x, 372)
+	b.Size = UDim2.fromOffset(w, 40)
+	b.BackgroundColor3 = COL.header
+	b.BorderSizePixel = 0
+	b.AutoButtonColor = true
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 15
+	b.Text = text
+	b.TextColor3 = COL.text
+	b.Parent = chestPanel
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+	return b
+end
+local takeAllBtn = chestButton("Take All", 16, 188)
+local closeBtn = chestButton("Close", 216, 108)
+
+-- ── Render chest contents ────────────────────────────────────────────────────
+local function renderChest()
+	for i = 1, #chestSlots do
+		local cs = chestSlots[i]
+		local item = chestItems[i]
+		if item then
+			local def = InventoryConfig.byId[item.defId]
+			drawSilhouette(cs.sil, def and def.category, COL.silFill)
+			cs.button.BackgroundColor3 = def and def.color:Lerp(COL.slot, 0.8) or COL.slot
+			cs.count.Text = (item.count > 1) and tostring(item.count) or ""
+		else
+			drawSilhouette(cs.sil, nil, COL.silEmpty)
+			cs.button.BackgroundColor3 = COL.slot
+			cs.count.Text = ""
+		end
+	end
+end
+
+-- ── Layout switch ────────────────────────────────────────────────────────────
+local function applyLayout(mode: string)
+	if mode == "chest" then
+		panel.AnchorPoint = Vector2.new(0, 0.5)
+		panel.Position = UDim2.new(0, 24, 0.5, 0)
+		panel.Size = UDim2.fromOffset(520, 330)
+		for _, el in normalOnly do el.Visible = false end
+		bagTitle.Visible = true
+		layoutGrid(22, 44)
+		chestPanel.Visible = true
+	else
+		panel.AnchorPoint = Vector2.new(0.5, 0.5)
+		panel.Position = UDim2.new(0.5, 0, 0.5, 0)
+		panel.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
+		for _, el in normalOnly do el.Visible = true end
+		bagTitle.Visible = false
+		layoutGrid(GRID_X, GRID_Y)
+		chestPanel.Visible = false
+	end
+end
+
+local function enterChestMode()
+	chestMode = true
+	isOpen = true
+	gui.Enabled = true
+	UserInputService.MouseIconEnabled = true
+	UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	-- Tell the stat panel to hide (no character details in the chest screen).
+	player:SetAttribute("ChestMenuOpen", true)
+	applyLayout("chest")
+	render()
+	renderChest()
+end
+
+-- Assign the forward-declared hook used by the TAB / ESC handlers.
+exitChestMode = function()
+	if not chestMode then return end
+	chestMode = false
+	isOpen = false
+	gui.Enabled = false
+	applyLayout("normal")
+	if chestKey then chestInvoke({ type = "close", key = chestKey }) end
+	chestKey = nil
+	chestItems = {}
+	-- Everything back to normal: free the stat panel and lock the cursor away.
+	player:SetAttribute("ChestMenuOpen", false)
+	UserInputService.MouseIconEnabled = false
+	UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+end
+
+takeAllBtn.MouseButton1Click:Connect(function()
+	if chestKey then chestInvoke({ type = "takeAll", key = chestKey }) end
+end)
+closeBtn.MouseButton1Click:Connect(function()
+	if exitChestMode then exitChestMode() end
+end)
+
+-- Release a chest drag: take if dropped on the bag (into that exact slot when it's
+-- a grid cell), or if it was a click in place. Dropped on nothing → stays in the
+-- chest (nothing vanishes).
+UserInputService.InputEnded:Connect(function(input: InputObject)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 and chestDragIndex then
+		local idx = chestDragIndex
+		chestDragIndex = nil
+		ghost.Visible = false
+		local droppedOnBag = hoverTarget ~= nil
+		local clickedInPlace = chestHoverIndex == idx
+		if (droppedOnBag or clickedInPlace) and chestKey then
+			local target: number? = nil
+			if hoverTarget and hoverTarget.ref.zone == "grid" then
+				target = hoverTarget.ref.index
+			end
+			chestInvoke({ type = "take", key = chestKey, index = idx, targetIndex = target })
+		end
+	end
+end)
+
+-- Cancel a chest drag if the window loses focus.
+UserInputService.WindowFocusReleased:Connect(function()
+	if chestDragIndex then
+		chestDragIndex = nil
+		ghost.Visible = false
+	end
+end)
+
+-- Move the drag ghost + auto-close when you walk away from the chest.
+RunService.RenderStepped:Connect(function()
+	if chestDragIndex then
+		local m = UserInputService:GetMouseLocation()
+		ghost.Position = UDim2.fromOffset(m.X - 22, m.Y - 22)
+	end
+	if chestMode and chestPosition then
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if hrp and (hrp.Position - chestPosition).Magnitude > 22 and exitChestMode then
+			exitChestMode()
+		end
+	end
+end)
+
+-- ── Wire chest remotes (created by the dungeon's ChestService) ───────────────
+task.spawn(function()
+	local opened = Shared:WaitForChild("ChestOpened", 120)
+	local updated = Shared:WaitForChild("ChestUpdated", 120)
+	local action = Shared:WaitForChild("ChestAction", 120)
+	if not (opened and updated and action) then return end
+	ChestActionRemote = action :: RemoteFunction
+
+	;(opened :: RemoteEvent).OnClientEvent:Connect(function(key: any, tier: any, items: any, position: any)
+		if type(key) ~= "string" then return end
+		chestKey = key
+		chestItems = (type(items) == "table") and items or {}
+		chestPosition = (typeof(position) == "Vector3") and position or nil
+		chestTitle.Text = (type(tier) == "string" and tier or "") .. " Chest"
+		enterChestMode()
+	end)
+
+	;(updated :: RemoteEvent).OnClientEvent:Connect(function(key: any, items: any)
+		if key ~= chestKey then return end
+		chestItems = (type(items) == "table") and items or {}
+		renderChest()
+	end)
 end)

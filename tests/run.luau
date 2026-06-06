@@ -288,6 +288,7 @@ local function normalMarkers()
 	return {
 		{ name = "Chest_A", type = "Chest" },
 		{ name = "Chest_B", type = "Chest" },
+		{ name = "Chest_C", type = "Chest" },
 		{ name = "Loot_A", type = "Loot" },
 		{ name = "Loot_B", type = "Loot" },
 		{ name = "Loot_C", type = "Loot" },
@@ -295,6 +296,16 @@ local function normalMarkers()
 		{ name = "Trap_A", type = "Trap" },
 		{ name = "Trap_B", type = "Trap" },
 	}
+end
+
+local function countKind(fills, kind)
+	local n = 0
+	for _, f in fills do
+		if f.kind == kind then
+			n += 1
+		end
+	end
+	return n
 end
 
 do
@@ -363,6 +374,45 @@ do
 		end
 	end
 	check("fills respect each type's max", not overMax)
+end
+
+-- Guaranteed chests per room (the revamp): min always met, leans toward two.
+do
+	local rulesN = SpawnRules.forRoomType("Normal")
+	local minOk, sawTwo = true, false
+	for seed = 1, 60 do
+		local c = countKind(SpawnPlanner.plan(normalMarkers(), rulesN, harness.newRandom(seed)), "Chest")
+		if c < rulesN.Chest.min then
+			minOk = false
+		end
+		if c == 2 then
+			sawTwo = true
+		end
+	end
+	check("Normal room always has at least one chest", minOk)
+	check("Normal room can roll two chests", sawTwo)
+end
+
+do
+	local rulesE = SpawnRules.forRoomType("Entrance")
+	local always1 = true
+	for seed = 1, 30 do
+		if countKind(SpawnPlanner.plan(normalMarkers(), rulesE, harness.newRandom(seed)), "Chest") ~= 1 then
+			always1 = false
+		end
+	end
+	check("Entrance gives exactly one chest", always1)
+end
+
+do
+	local rulesT = SpawnRules.forRoomType("Treasure")
+	local atLeastTwo = true
+	for seed = 1, 30 do
+		if countKind(SpawnPlanner.plan(normalMarkers(), rulesT, harness.newRandom(seed)), "Chest") < rulesT.Chest.min then
+			atLeastTwo = false
+		end
+	end
+	check("Treasure gives at least two chests", atLeastTwo)
 end
 
 ----------------------------------------------------------------------

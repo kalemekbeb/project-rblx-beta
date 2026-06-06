@@ -1,11 +1,13 @@
 --!strict
 -- Rewards.luau (ModuleScript)
--- Awards loot to a player, SERVER-SIDE. Coin-type ids (ending "_coins") bump a
--- leaderstats.Gold IntValue (visible feedback); every drop also fires a
--- "LootAwarded" RemoteEvent so the client can show a pickup toast / inventory can
--- ingest it later. This is the single place loot becomes "real" — placeholder.
+-- Awards loot to a player, SERVER-SIDE, by routing into the inventory:
+--   coin ids (ending "_coins") -> InventoryAddGold (the inventory's gold)
+--   everything else            -> InventoryAddItem (a grid slot)
+-- Also fires a "LootAwarded" RemoteEvent so the client can show a pickup toast.
+-- Used by GroundLoot pickups (chests go through ChestService instead).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 
 local Rewards = {}
 
@@ -22,30 +24,35 @@ local function lootRemote(): RemoteEvent
 	return newEv
 end
 
--- Ensure leaderstats.Gold exists, then add to it.
-local function addGold(player: Player, amount: number)
-	local ls = player:FindFirstChild("leaderstats")
-	if not ls then
-		local folder = Instance.new("Folder")
-		folder.Name = "leaderstats"
-		folder.Parent = player
-		ls = folder
+-- InventoryManager bridges.
+local function invAddItem(player: Player, defId: string, count: number): number
+	local f = ServerStorage:FindFirstChild("InventoryAddItem")
+	if f and f:IsA("BindableFunction") then
+		local ok, added = pcall(function()
+			return f:Invoke(player, defId, count)
+		end)
+		if ok and type(added) == "number" then
+			return added
+		end
 	end
-	local gold = ls:FindFirstChild("Gold")
-	if not (gold and gold:IsA("IntValue")) then
-		local g = Instance.new("IntValue")
-		g.Name = "Gold"
-		g.Parent = ls
-		gold = g
+	return 0
+end
+local function invAddGold(player: Player, amount: number)
+	local f = ServerStorage:FindFirstChild("InventoryAddGold")
+	if f and f:IsA("BindableFunction") then
+		pcall(function()
+			f:Invoke(player, amount)
+		end)
 	end
-	(gold :: IntValue).Value += amount
 end
 
--- Award one drop. ids ending "_coins" are currency (quantity = coin count).
+-- Award one drop. ids ending "_coins" are currency (quantity = gold amount).
 -- params: player, id (string), quantity (number)
 function Rewards.give(player: Player, id: string, quantity: number)
 	if string.sub(id, -6) == "_coins" then
-		addGold(player, quantity)
+		invAddGold(player, quantity)
+	else
+		invAddItem(player, id, quantity)
 	end
 	lootRemote():FireClient(player, id, quantity)
 end

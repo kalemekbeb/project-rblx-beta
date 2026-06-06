@@ -66,6 +66,62 @@ local function firstEmptyGrid(s: InvState): number?
 	return nil
 end
 
+-- Add `count` of an item into the grid (stack-merging stackables, then filling
+-- empty cells). `targetIndex` is a preferred grid slot (e.g. where a chest item
+-- was dropped). Returns how many were actually added (less than count if full).
+local function addItemToGrid(s: InvState, defId: string, count: number, targetIndex: number?): number
+	local def = InventoryConfig.byId[defId]
+	if not def or count <= 0 then return 0 end
+	local added = 0
+	local cap = (def.stackable and (def.maxStack or 99)) or 1
+
+	-- Honour the dropped-on slot first: place into it if empty, or merge if it
+	-- already holds the same stackable item.
+	if targetIndex and targetIndex >= 1 and targetIndex <= InventoryConfig.GRID_SLOTS then
+		local cell = s.grid[targetIndex]
+		if cell == nil then
+			local moved = math.min(cap, count)
+			s.grid[targetIndex] = stack(defId, moved)
+			added += moved
+		elseif def.stackable and cell.defId == defId and cell.count < cap then
+			local moved = math.min(cap - cell.count, count - added)
+			cell.count += moved
+			added += moved
+		end
+	end
+
+	if def.stackable then
+		local maxStack = def.maxStack or 99
+		-- Top up existing partial stacks first.
+		for i = 1, InventoryConfig.GRID_SLOTS do
+			if added >= count then break end
+			local cell = s.grid[i]
+			if cell and cell.defId == defId and cell.count < maxStack then
+				local moved = math.min(maxStack - cell.count, count - added)
+				cell.count += moved
+				added += moved
+			end
+		end
+		-- Overflow into empty cells as new stacks.
+		while added < count do
+			local idx = firstEmptyGrid(s)
+			if not idx then break end
+			local moved = math.min(maxStack, count - added)
+			s.grid[idx] = stack(defId, moved)
+			added += moved
+		end
+	else
+		-- Non-stackable: one item per empty cell.
+		while added < count do
+			local idx = firstEmptyGrid(s)
+			if not idx then break end
+			s.grid[idx] = stack(defId, 1)
+			added += 1
+		end
+	end
+	return added
+end
+
 -- Build the demo starting loadout (mirrors the reference image roughly).
 local function freshState(): InvState
 	local s: InvState = {
@@ -359,6 +415,38 @@ end
 local function fireRecompute(player: Player)
 	local rc = ServerStorage:FindFirstChild("RecomputeStats")
 	if rc and rc:IsA("BindableEvent") then rc:Fire(player) end
+end
+
+-- ── Server-side grant APIs (chest / loot system) ─────────────────────────────
+-- Add items / gold to a player's inventory from server code, then sync. The
+-- ChestService and Rewards invoke these BindableFunctions.
+
+local InventoryAddItem: BindableFunction = Instance.new("BindableFunction")
+InventoryAddItem.Name = "InventoryAddItem"
+InventoryAddItem.Parent = ServerStorage
+InventoryAddItem.OnInvoke = function(player: any, defId: any, count: any, targetIndex: any): number
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then return 0 end
+	if type(defId) ~= "string" or type(count) ~= "number" then return 0 end
+	local s = getOrCreate(player)
+	local ti = (type(targetIndex) == "number") and math.floor(targetIndex) or nil
+	local added = addItemToGrid(s, defId, math.floor(count), ti)
+	if added > 0 then
+		sync(player)
+		fireRecompute(player)
+	end
+	return added
+end
+
+local InventoryAddGold: BindableFunction = Instance.new("BindableFunction")
+InventoryAddGold.Name = "InventoryAddGold"
+InventoryAddGold.Parent = ServerStorage
+InventoryAddGold.OnInvoke = function(player: any, amount: any): number
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then return 0 end
+	if type(amount) ~= "number" then return 0 end
+	local s = getOrCreate(player)
+	s.gold += math.max(0, math.floor(amount))
+	sync(player)
+	return s.gold
 end
 
 -- ── Action dispatch ──────────────────────────────────────────────────────────

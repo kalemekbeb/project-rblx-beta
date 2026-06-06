@@ -279,8 +279,17 @@ local function populateViewport()
 end
 
 -- ── Toggle with TAB (mirrors the inventory) ──────────────────────────────────
+-- The chest screen shows no character details, so this panel hides while a chest
+-- menu is open and ignores TAB until it closes.
+player:GetAttributeChangedSignal("ChestMenuOpen"):Connect(function()
+	if player:GetAttribute("ChestMenuOpen") then
+		gui.Enabled = false
+	end
+end)
+
 UserInputService.InputBegan:Connect(function(input: InputObject, gp: boolean)
 	if input.KeyCode == Enum.KeyCode.Tab and not UserInputService:GetFocusedTextBox() then
+		if player:GetAttribute("ChestMenuOpen") then return end
 		gui.Enabled = not gui.Enabled
 		if gui.Enabled then
 			populateViewport()

@@ -495,17 +495,19 @@ end
 -- ── Spawn markers ─────────────────────────────────────────────────────────--
 -- Candidate slots the InteractableSpawner reads. Each is an invisible anchored
 -- marker with a SpawnType attribute; the spawner decides which actually fill.
--- Positions are kept ~11 studs from centre so they clear doors, corner pillars
--- and most central furniture.
+-- Chest markers sit flush against the walls (offset from the centred doorways and
+-- the corner pillars) so chests are never out in the open. Traps and loot stay
+-- nearer the middle. Room half-extent is 17.
 local NORMAL_SLOTS = {
-	{ name = "Chest_A", spawnType = "Chest", pos = Vector3.new(-9, 0, -9) },
-	{ name = "Chest_B", spawnType = "Chest", pos = Vector3.new(9, 0, 9) },
-	{ name = "Shrine_A", spawnType = "Shrine", pos = Vector3.new(11, 0, 0) },
-	{ name = "Trap_A", spawnType = "Trap", pos = Vector3.new(9, 0, -9) },
-	{ name = "Trap_B", spawnType = "Trap", pos = Vector3.new(-9, 0, 9) },
-	{ name = "Loot_A", spawnType = "Loot", pos = Vector3.new(0, 0, -11) },
-	{ name = "Loot_B", spawnType = "Loot", pos = Vector3.new(0, 0, 11) },
-	{ name = "Loot_C", spawnType = "Loot", pos = Vector3.new(-11, 0, 0) },
+	{ name = "Chest_A", spawnType = "Chest", pos = Vector3.new(-10, 0, -14.5) }, -- north wall
+	{ name = "Chest_B", spawnType = "Chest", pos = Vector3.new(10, 0, 14.5) },   -- south wall
+	{ name = "Chest_C", spawnType = "Chest", pos = Vector3.new(14.5, 0, -9) },   -- east wall
+	{ name = "Shrine_A", spawnType = "Shrine", pos = Vector3.new(-14.5, 0, 8) }, -- west wall
+	{ name = "Trap_A", spawnType = "Trap", pos = Vector3.new(8, 0, -8) },
+	{ name = "Trap_B", spawnType = "Trap", pos = Vector3.new(-8, 0, 8) },
+	{ name = "Loot_A", spawnType = "Loot", pos = Vector3.new(0, 0, -10) },
+	{ name = "Loot_B", spawnType = "Loot", pos = Vector3.new(0, 0, 10) },
+	{ name = "Loot_C", spawnType = "Loot", pos = Vector3.new(-9, 0, -2) },
 }
 
 -- Build a "Spawns" folder of marker parts on a room model.
