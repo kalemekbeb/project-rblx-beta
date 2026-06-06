@@ -66,6 +66,9 @@ local function makeEnv(name: string)
 		-- (Only used at module-load time; Instance-building code isn't exercised here.)
 		Color3 = { fromRGB = function(r, g, b) return { R = r, G = g, B = b } end },
 		Vector3 = { new = function(x, y, z) return { X = x, Y = y, Z = z } end },
+		Enum = setmetatable({}, { __index = function()
+			return setmetatable({}, { __index = function() return 0 end })
+		end }),
 		game = { GetService = function(_, _) return {} end },
 	}
 end
@@ -82,7 +85,16 @@ function loadModule(name: string)
 	return result
 end
 
+-- Load a module by an explicit repo-relative path (for files outside ModularDungeon,
+-- e.g. shared configs). The module must be dependency-free.
+local function loadPath(relpath: string)
+	local source = fs.readFile(relpath)
+	local chunk = luau.load(source, { environment = makeEnv("module"), injectGlobals = true })
+	return chunk()
+end
+
 return {
 	load = loadModule,
+	loadPath = loadPath,
 	newRandom = newRandom,
 }

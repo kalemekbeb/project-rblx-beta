@@ -416,6 +416,48 @@ do
 end
 
 ----------------------------------------------------------------------
+section("InventoryConfig — grid footprints")
+----------------------------------------------------------------------
+local IC = harness.loadPath("src/lobby/shared/InventoryConfig.luau")
+
+do
+	local ok = true
+	for idx = 1, IC.GRID_SLOTS do
+		local c, r = IC.gridColRow(idx)
+		if IC.gridIndex(c, r) ~= idx then
+			ok = false
+		end
+	end
+	check("gridIndex/gridColRow round-trip", ok)
+end
+
+do
+	local gw, gh = IC.sizeOf("greatsword")
+	check("greatsword is 1x4", gw == 1 and gh == 4)
+	local hw, hh = IC.sizeOf("knight_helm")
+	check("knight_helm is 2x2", hw == 2 and hh == 2)
+	local uw, uh = IC.sizeOf("nope")
+	check("unknown item defaults to 1x1", uw == 1 and uh == 1)
+end
+
+local function listEq(a, b): boolean
+	if not a or #a ~= #b then
+		return false
+	end
+	for i = 1, #b do
+		if a[i] ~= b[i] then
+			return false
+		end
+	end
+	return true
+end
+check("1x1 footprint at cell 1", listEq(IC.footprintCells(1, 1, 1), { 1 }))
+check("2x2 footprint at cell 1", listEq(IC.footprintCells(1, 2, 2), { 1, 2, 11, 12 }))
+check("1x4 footprint at cell 1", listEq(IC.footprintCells(1, 1, 4), { 1, 11, 21, 31 }))
+check("2-wide off the right edge is nil", IC.footprintCells(10, 2, 1) == nil)
+check("4-tall off the bottom edge is nil", IC.footprintCells(21, 1, 4) == nil)
+
+----------------------------------------------------------------------
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	process.exit(1)

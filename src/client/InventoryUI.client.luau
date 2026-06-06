@@ -277,12 +277,35 @@ ghostSil.ZIndex              = 51
 ghostSil.Parent              = ghost
 
 -- ── Rendering ────────────────────────────────────────────────────────────────
+local sizeOf = InventoryConfig.sizeOf
+local footprintCells = InventoryConfig.footprintCells
+
 local function stackAt(zone: string, index: any): ItemStack?
 	if not payload then return nil end
-	if zone == "grid"  then return payload.grid[index] end
-	if zone == "quick" then return payload.quick[index] end
+	if zone == "grid"  then local it = payload.grid[index]; return it or nil end
+	if zone == "quick" then local it = payload.quick[index]; return it or nil end
 	if zone == "equip" then return payload.equip[index] end
 	return nil
+end
+
+-- cell index → anchor of the grid item covering it (nil if that cell is empty).
+local function gridOccupancy(): { [number]: number }
+	local occ: { [number]: number } = {}
+	if not payload then return occ end
+	for anchor = 1, InventoryConfig.GRID_SLOTS do
+		local it = payload.grid[anchor]
+		if it then
+			local w, h = sizeOf(it.defId)
+			local cells = footprintCells(anchor, w, h)
+			if cells then
+				for _, c in cells do occ[c] = anchor end
+			end
+		end
+	end
+	return occ
+end
+local function anchorAtCell(cell: number): number?
+	return gridOccupancy()[cell]
 end
 
 local function setSlotVisual(t: Target, st: ItemStack?, highlighted: boolean)
@@ -304,6 +327,63 @@ local function setSlotVisual(t: Target, st: ItemStack?, highlighted: boolean)
 	end
 end
 
+-- Grid origin in panel-local pixels (changes between normal and chest layouts).
+local gridOriginX, gridOriginY = GRID_X, GRID_Y
+
+-- Item overlay: multi-cell item tiles drawn ABOVE the grid cells. The tiles are
+-- non-interactive (Active = false) so the cell buttons below still drive hover
+-- and drag.
+local itemLayer = Instance.new("Frame")
+itemLayer.BackgroundTransparency = 1
+itemLayer.Size = UDim2.fromScale(1, 1)
+itemLayer.ZIndex = 4
+itemLayer.Parent = panel
+local itemTiles: { Frame } = {}
+
+local function renderGridItems()
+	for _, f in itemTiles do f:Destroy() end
+	table.clear(itemTiles)
+	if not payload then return end
+	local pitch = GRID_CELL + GRID_GAP
+	for anchor = 1, InventoryConfig.GRID_SLOTS do
+		local it = payload.grid[anchor]
+		if it then
+			local def = InventoryConfig.byId[it.defId]
+			local w, h = sizeOf(it.defId)
+			local col, row = InventoryConfig.gridColRow(anchor)
+			local tile = Instance.new("Frame")
+			tile.Active = false
+			tile.Position = UDim2.fromOffset(gridOriginX + col * pitch, gridOriginY + row * pitch)
+			tile.Size = UDim2.fromOffset(w * GRID_CELL + (w - 1) * GRID_GAP, h * GRID_CELL + (h - 1) * GRID_GAP)
+			tile.BackgroundColor3 = def and def.color:Lerp(COL.slot, 0.7) or COL.slot
+			tile.BorderSizePixel = 0
+			tile.ZIndex = 5
+			tile.Parent = itemLayer
+			Instance.new("UICorner", tile).CornerRadius = UDim.new(0, 5)
+			local st = Instance.new("UIStroke"); st.Thickness = 1; st.Color = COL.slotBorder; st.Transparency = 0.2; st.Parent = tile
+			local sil = Instance.new("Frame")
+			sil.AnchorPoint = Vector2.new(0.5, 0.5)
+			sil.Position = UDim2.fromScale(0.5, 0.5)
+			sil.Size = UDim2.new(1, -16, 1, -16)
+			sil.BackgroundTransparency = 1
+			sil.ZIndex = 6
+			sil.Parent = tile
+			drawSilhouette(sil, def and def.category, COL.silFill)
+			if def and def.stackable and it.count > 1 then
+				local c = Instance.new("TextLabel")
+				c.AnchorPoint = Vector2.new(1, 1)
+				c.Position = UDim2.new(1, -3, 1, -1)
+				c.Size = UDim2.fromOffset(40, 16)
+				c.BackgroundTransparency = 1
+				c.Font = Enum.Font.GothamBold; c.TextSize = 13; c.TextColor3 = COL.text
+				c.TextXAlignment = Enum.TextXAlignment.Right; c.TextYAlignment = Enum.TextYAlignment.Bottom
+				c.ZIndex = 7; c.Text = tostring(it.count); c.Parent = tile
+			end
+			table.insert(itemTiles, tile)
+		end
+	end
+end
+
 local function render()
 	if not payload then return end
 	for slotId in pairs(EQUIP_LAYOUT) do
@@ -314,11 +394,79 @@ local function render()
 		local t = slotsByKey[refKey("quick", i)]
 		if t then setSlotVisual(t, payload.quick[i], (i == payload.activeA) or (i == payload.activeB)) end
 	end
+	-- Grid cells stay empty; items are the overlay tiles.
 	for i = 1, InventoryConfig.GRID_SLOTS do
 		local t = slotsByKey[refKey("grid", i)]
-		if t then setSlotVisual(t, payload.grid[i], false) end
+		if t then setSlotVisual(t, nil, false) end
 	end
+	renderGridItems()
 	goldLabel.Text = "Gold:  " .. tostring(payload.gold or 0)
+end
+
+-- ── Tooltip (item name + stats) ──────────────────────────────────────────────
+local tooltip = Instance.new("Frame")
+tooltip.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+tooltip.BackgroundTransparency = 0.05
+tooltip.BorderSizePixel = 0
+tooltip.Size = UDim2.fromOffset(230, 40)
+tooltip.AutomaticSize = Enum.AutomaticSize.Y
+tooltip.Visible = false
+tooltip.ZIndex = 60
+tooltip.Parent = gui
+Instance.new("UICorner", tooltip).CornerRadius = UDim.new(0, 6)
+do local s = Instance.new("UIStroke"); s.Thickness = 1; s.Color = COL.slotBorder; s.Transparency = 0.3; s.Parent = tooltip end
+do
+	local lay = Instance.new("UIListLayout"); lay.Padding = UDim.new(0, 2); lay.SortOrder = Enum.SortOrder.LayoutOrder; lay.Parent = tooltip
+	local pad = Instance.new("UIPadding")
+	pad.PaddingTop = UDim.new(0, 8); pad.PaddingBottom = UDim.new(0, 8); pad.PaddingLeft = UDim.new(0, 10); pad.PaddingRight = UDim.new(0, 10); pad.Parent = tooltip
+end
+
+local function showTooltipFor(defId: string)
+	local def = InventoryConfig.byId[defId]
+	if not def then return end
+	for _, c in tooltip:GetChildren() do
+		if c:IsA("TextLabel") then c:Destroy() end
+	end
+	local order = 0
+	local function add(text: string, color: Color3, size: number)
+		order += 1
+		local l = Instance.new("TextLabel")
+		l.BackgroundTransparency = 1
+		l.Size = UDim2.new(1, 0, 0, size + 4)
+		l.AutomaticSize = Enum.AutomaticSize.Y
+		l.Font = Enum.Font.GothamBold
+		l.TextSize = size
+		l.TextColor3 = color
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.TextWrapped = true
+		l.Text = text
+		l.LayoutOrder = order
+		l.ZIndex = 61
+		l.Parent = tooltip
+	end
+	local w, h = sizeOf(defId)
+	add(def.name, COL.text, 16)
+	add(def.category .. "   " .. w .. "x" .. h, COL.textDim, 12)
+	if def.armorRating and def.armorRating > 0 then
+		add("Armor Rating  +" .. tostring(def.armorRating), COL.gold, 13)
+	end
+	if def.attributeMods then
+		for a, v in def.attributeMods do
+			add(a .. "  +" .. tostring(v), COL.silFill, 13)
+		end
+	end
+	if def.attributeBonus then
+		for a, v in def.attributeBonus do
+			add(a .. "  +" .. tostring(math.floor(v * 100 + 0.5)) .. "%", COL.silFill, 13)
+		end
+	end
+	if def.stackable then
+		add("Stackable", COL.textDim, 12)
+	end
+	tooltip.Visible = true
+end
+local function hideTooltip()
+	tooltip.Visible = false
 end
 
 -- ── Server intents ───────────────────────────────────────────────────────────
@@ -328,46 +476,91 @@ local function invoke(action: any)
 	end)
 end
 
--- ── Drag-drop (hover-target based, no pixel hit-testing) ─────────────────────
-local drag = { active = false, from = nil :: Target? }
+-- ── Drag-drop ────────────────────────────────────────────────────────────────
+-- `from` is the item's ref (a grid ANCHOR or an equip/quick slot). For grid items
+-- we record the grabbed cell offset so the drop re-anchors correctly.
+local drag = { active = false, from = nil :: { zone: string, index: any }?, gw = 1, gh = 1, gdx = 0, gdy = 0 }
 
-local function startDrag(t: Target)
-	local st = stackAt(t.ref.zone, t.ref.index)
+local function startDrag(itemRef: { zone: string, index: any }, clickCell: number?)
+	local st = stackAt(itemRef.zone, itemRef.index)
 	if not st then return end
-	drag.active = true
-	drag.from = t
 	local def = InventoryConfig.byId[st.defId]
+	local w, h = sizeOf(st.defId)
+	drag.active = true
+	drag.from = itemRef
+	drag.gw, drag.gh = w, h
+	drag.gdx, drag.gdy = 0, 0
+	if itemRef.zone == "grid" and clickCell then
+		local ac, ar = InventoryConfig.gridColRow(itemRef.index)
+		local cc, cr = InventoryConfig.gridColRow(clickCell)
+		drag.gdx, drag.gdy = cc - ac, cr - ar
+	end
+	ghost.Size = UDim2.fromOffset(w * GRID_CELL + (w - 1) * GRID_GAP, h * GRID_CELL + (h - 1) * GRID_GAP)
 	drawSilhouette(ghostSil, def and def.category, COL.silFill)
 	ghost.BackgroundColor3 = def and def.color:Lerp(COL.header, 0.55) or COL.header
 	ghost.Visible = true
+	hideTooltip()
 end
 
 local function endDrag()
 	if not drag.active then return end
 	drag.active = false
 	ghost.Visible = false
+	ghost.Size = UDim2.fromOffset(GRID_CELL, GRID_CELL)
 	local from = drag.from
 	local dest = hoverTarget
 	drag.from = nil
-	-- Dropped on a real, different slot → move there. Dropped on nothing (or the
-	-- same slot) → the item stays put. Either way re-render so a half-finished
-	-- drag never leaves an item looking like it vanished.
-	if from and dest and dest.key ~= from.key then
-		invoke({ type = "move", from = from.ref, to = dest.ref })
+	if from and dest then
+		if dest.ref.zone == "grid" then
+			-- re-anchor: hovered cell minus the grab offset
+			local dc, dr = InventoryConfig.gridColRow(dest.ref.index)
+			local ac, ar = dc - drag.gdx, dr - drag.gdy
+			if ac >= 0 and ar >= 0 then
+				invoke({ type = "move", from = from, to = { zone = "grid", index = InventoryConfig.gridIndex(ac, ar) } })
+			end
+		else
+			invoke({ type = "move", from = from, to = dest.ref })
+		end
 	end
 	render()
 end
 
--- Wire each slot button: hover tracking + press handlers.
+-- The item ref under a hovered slot: for a grid cell, the anchor of the item
+-- covering it (multi-cell aware); for equip/quick, the slot itself if filled.
+local function itemRefAt(t: Target): ({ zone: string, index: any }?)
+	if t.ref.zone == "grid" then
+		local anchor = anchorAtCell(t.ref.index)
+		return anchor and { zone = "grid", index = anchor } or nil
+	end
+	return stackAt(t.ref.zone, t.ref.index) and t.ref or nil
+end
+
+-- Wire each slot/cell button: hover (target + tooltip) + press handlers.
 for _, t in pairs(slotsByKey) do
-	t.button.MouseEnter:Connect(function() hoverTarget = t end)
-	t.button.MouseLeave:Connect(function() if hoverTarget == t then hoverTarget = nil end end)
+	t.button.MouseEnter:Connect(function()
+		hoverTarget = t
+		if not drag.active then
+			local ir = itemRefAt(t)
+			local st = ir and stackAt(ir.zone, ir.index)
+			if st then showTooltipFor(st.defId) else hideTooltip() end
+		end
+	end)
+	t.button.MouseLeave:Connect(function()
+		if hoverTarget == t then hoverTarget = nil end
+		hideTooltip()
+	end)
 	t.button.MouseButton1Down:Connect(function()
-		if isOpen then startDrag(t) end
+		if not isOpen then return end
+		local ir = itemRefAt(t)
+		if ir then
+			startDrag(ir, t.ref.zone == "grid" and t.ref.index or nil)
+		end
 	end)
 	t.button.MouseButton2Click:Connect(function()
-		if isOpen and stackAt(t.ref.zone, t.ref.index) then
-			invoke({ type = "rightClick", ref = t.ref })
+		if not isOpen then return end
+		local ir = itemRefAt(t)
+		if ir then
+			invoke({ type = "rightClick", ref = ir })
 		end
 	end)
 end
@@ -388,9 +581,15 @@ RunService.RenderStepped:Connect(function()
 	if isOpen then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		if drag.active then
+			-- Keep the grabbed cell of the footprint under the cursor.
 			local m = UserInputService:GetMouseLocation()
-			ghost.Position = UDim2.fromOffset(m.X - 22, m.Y - 22)
+			local pitch = GRID_CELL + GRID_GAP
+			ghost.Position = UDim2.fromOffset(m.X - (drag.gdx + 0.5) * pitch, m.Y - (drag.gdy + 0.5) * pitch)
 		end
+	end
+	if tooltip.Visible then
+		local m = UserInputService:GetMouseLocation()
+		tooltip.Position = UDim2.fromOffset(m.X + 16, m.Y + 12)
 	end
 end)
 
@@ -494,8 +693,9 @@ bagTitle.TextXAlignment = Enum.TextXAlignment.Left
 bagTitle.Visible = false
 bagTitle.Parent = panel
 
--- Reposition the grid slots to a new origin (top-left corner of the first cell).
+-- Reposition the grid cells to a new origin and re-place the item overlay tiles.
 local function layoutGrid(ox: number, oy: number)
+	gridOriginX, gridOriginY = ox, oy
 	for i = 1, InventoryConfig.GRID_SLOTS do
 		local t = slotsByKey[refKey("grid", i)]
 		if t then
@@ -504,6 +704,7 @@ local function layoutGrid(ox: number, oy: number)
 			t.button.Position = UDim2.fromOffset(ox + col * (GRID_CELL + GRID_GAP), oy + row * (GRID_CELL + GRID_GAP))
 		end
 	end
+	renderGridItems()
 end
 
 -- ── Chest panel (centre) ─────────────────────────────────────────────────────
@@ -592,8 +793,19 @@ do
 		count.Parent = button
 
 		local slotIndex = i
-		button.MouseEnter:Connect(function() chestHoverIndex = slotIndex end)
-		button.MouseLeave:Connect(function() if chestHoverIndex == slotIndex then chestHoverIndex = nil end end)
+		button.MouseEnter:Connect(function()
+			chestHoverIndex = slotIndex
+			local item = chestItems[slotIndex]
+			if item and not chestDragIndex then
+				showTooltipFor(item.defId)
+			else
+				hideTooltip()
+			end
+		end)
+		button.MouseLeave:Connect(function()
+			if chestHoverIndex == slotIndex then chestHoverIndex = nil end
+			hideTooltip()
+		end)
 		button.MouseButton1Down:Connect(function()
 			if chestItems[slotIndex] then
 				chestDragIndex = slotIndex
