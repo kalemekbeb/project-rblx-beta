@@ -239,19 +239,20 @@ local function setDungeonLighting()
 	end
 end
 
--- Call DarknessManager.start(center, exitPosition) if it exists. No-op otherwise.
--- center is the spawn world position; exitPosition is the exit Part's world position.
--- DarknessManager uses both to place the initial circle origin and pick a shrink target.
+-- Call ZoneController.start(center, exitPosition) if it exists. No-op otherwise.
+-- center is the spawn world position (supplies the Y plane + fallback center);
+-- exitPosition is kept for signature parity. ZoneController runs the phase-based
+-- battle-royale kill zone (replaces the old DarknessManager).
 local function startDarkness(center: Vector3, exitPosition: Vector3)
-	local mod = tryRequireSibling("DarknessManager")
+	local mod = tryRequireSibling("ZoneController")
 	if mod and type(mod.start) == "function" then
 		pcall(mod.start, center, exitPosition)
 	end
 end
 
--- Call DarknessManager.stop() if it exists. No-op otherwise.
+-- Call ZoneController.stop() if it exists. No-op otherwise.
 local function stopDarkness()
-	local mod = tryRequireSibling("DarknessManager")
+	local mod = tryRequireSibling("ZoneController")
 	if mod and type(mod.stop) == "function" then
 		pcall(mod.stop)
 	end

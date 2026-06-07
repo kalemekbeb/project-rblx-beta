@@ -36,6 +36,35 @@ Config.DARKNESS = {
 	MIN_RADIUS = Config.DUNGEON.TILE_SIZE / 2, -- zone stops shrinking at the win room's inscribed radius
 }
 
+Config.ZONE = {
+	-- Phase-based battle-royale kill zone (server: ZoneController; client overlay: HudGui).
+	START_DELAY = 30,        -- grace seconds before the first phase begins
+	BROADCAST_HZ = 10,       -- state/damage ticks per second
+	INITIAL_RADIUS = 130,    -- studs; covers the ~170-stud dungeon at the start
+	MIN_RADIUS = 22,         -- studs; the final zone size (matches the last phase nextRadius)
+
+	-- Mini-map circular cutout. EMPTY by default so nothing errors out of the box —
+	-- the 4-rectangle darkness fill still covers the map (square-ish hole). Drop in a
+	-- black-square-with-inscribed-transparent-circle asset id (hole touches the edges)
+	-- to get a true circular cutout. Anything that isn't an image logs "Failed to load".
+	MINIMAP_MASK_IMAGE = "",
+	MINIMAP_DARK_TRANSPARENCY = 0.3, -- 70% opaque black darkness fill
+
+	-- PAUSE → SHRINK → … → FINAL. Radii/offsets tuned to the dungeon (not BR-generic).
+	-- `nextRadius` on a PAUSE is where the following SHRINK collapses to; the center
+	-- offset is randomized at runtime so the next circle always stays inside the current.
+	-- `dps` ramps the out-of-zone damage per the spec (5 → 10 → 20 → 50).
+	PHASES = {
+		{ type = "pause",  duration = 30, nextRadius = 90, dps = 5  },
+		{ type = "shrink", duration = 20,                  dps = 5  },
+		{ type = "pause",  duration = 25, nextRadius = 55, dps = 10 },
+		{ type = "shrink", duration = 18,                  dps = 10 },
+		{ type = "pause",  duration = 20, nextRadius = 22, dps = 20 },
+		{ type = "shrink", duration = 15,                  dps = 20 },
+		{ type = "final",                                  dps = 50 },
+	},
+}
+
 Config.MODULAR_DUNGEON = {
 	-- How the modular dungeon participates:
 	--   "runs"       — GameManager builds the modular dungeon each run and drives

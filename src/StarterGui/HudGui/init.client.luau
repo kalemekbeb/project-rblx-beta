@@ -549,6 +549,187 @@ playerDot.ZIndex = 20
 dirArrow.ZIndex = 21
 
 -- ─────────────────────────────────────────
+-- BATTLE-ROYALE ZONE OVERLAY  (projected onto the minimap)
+-- ─────────────────────────────────────────
+-- Server (ZoneController) broadcasts the phase-based kill zone on the "ZoneUpdated"
+-- remote. We project it onto the existing minimap reusing worldToUV + the live
+-- mapRange, so it tracks dungeon rebuilds. Darkness fill = 4 black rectangles around
+-- the safe circle's bounding box (always covers corners, asset-free) + an optional
+-- inscribed-circle mask image that rounds the bbox corners into a true circle. The
+-- player dot (ZIndex 20) already renders above all of this.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ZoneShared = ReplicatedStorage:WaitForChild("Shared")
+local ZoneConfig = require(ZoneShared:WaitForChild("Config")).ZONE
+local ZONE_MASK_IMAGE = ZoneConfig.MINIMAP_MASK_IMAGE
+local ZONE_DARK_T = ZoneConfig.MINIMAP_DARK_TRANSPARENCY
+local C_ZONE_SAFE = Color3.fromRGB(200, 200, 200)
+local C_ZONE_NEXT = Color3.fromRGB(255, 255, 255)
+local BLACK = Color3.fromRGB(0, 0, 0)
+
+-- A black, semi-transparent darkness rectangle (positioned/sized per frame).
+local function makeDarkRect(name: string): Frame
+	local f = makeFrame(minimap, name, Vector2.new(0, 0), UDim2.fromScale(0, 0), UDim2.fromScale(0, 0), BLACK, ZONE_DARK_T)
+	f.ZIndex = 8
+	f.Visible = false
+	return f
+end
+
+local darkTop = makeDarkRect("ZoneDarkTop")
+local darkBottom = makeDarkRect("ZoneDarkBottom")
+local darkLeft = makeDarkRect("ZoneDarkLeft")
+local darkRight = makeDarkRect("ZoneDarkRight")
+
+-- Optional circular cutout: darkens the four corners of the circle's bounding box so
+-- the hole reads as a circle. Skipped entirely when no asset is configured (no error).
+local zoneMask = Instance.new("ImageLabel")
+zoneMask.Name = "ZoneDarkMask"
+zoneMask.BackgroundTransparency = 1
+zoneMask.AnchorPoint = Vector2.new(0.5, 0.5)
+zoneMask.ZIndex = 8
+zoneMask.Image = ZONE_MASK_IMAGE
+zoneMask.ImageColor3 = BLACK
+zoneMask.ImageTransparency = ZONE_DARK_T
+zoneMask.Visible = false
+zoneMask.Parent = minimap
+
+-- A no-fill circular ring (UICorner 0.5 → circle on the square minimap).
+local function makeRing(name: string, z: number, color: Color3, thickness: number): Frame
+	local f = makeFrame(minimap, name, Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0, 0), BLACK, 1)
+	f.ZIndex = z
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0.5, 0)
+	c.Parent = f
+	addStroke(f, color, thickness)
+	f.Visible = false
+	return f
+end
+
+local safeRing = makeRing("ZoneSafeRing", 9, C_ZONE_SAFE, 2)   -- current safe-zone edge
+local nextRing = makeRing("ZoneNextRing", 10, C_ZONE_NEXT, 1)  -- next-zone preview (pause only)
+
+-- Timer + status text, parented to the ScreenGui (NOT the minimap, which clips),
+-- stacked just above the bottom-right minimap.
+local zoneTimer = makeLabel(
+	screenGui, "ZoneTimer", "",
+	Vector2.new(1, 1), UDim2.new(1, -10, 1, -114), UDim2.new(0, 100, 0, 22),
+	Color3.fromRGB(235, 235, 235), 18, Enum.TextXAlignment.Center
+)
+zoneTimer.TextStrokeTransparency = 0.4
+zoneTimer.ZIndex = 50
+zoneTimer.Visible = false
+
+local zoneStatus = makeLabel(
+	screenGui, "ZoneStatus", "",
+	Vector2.new(1, 1), UDim2.new(1, -10, 1, -138), UDim2.new(0, 150, 0, 16),
+	Color3.fromRGB(235, 235, 235), 11, Enum.TextXAlignment.Center
+)
+zoneStatus.TextStrokeTransparency = 0.4
+zoneStatus.ZIndex = 50
+zoneStatus.Visible = false
+
+-- Format seconds as m:ss.
+local function fmtZoneTime(t: number?): string
+	local secs = math.max(0, math.floor((t or 0) + 0.5))
+	return string.format("%d:%02d", math.floor(secs / 60), secs % 60)
+end
+
+local zoneState: { [string]: any }? = nil
+
+local function hideZone()
+	darkTop.Visible = false
+	darkBottom.Visible = false
+	darkLeft.Visible = false
+	darkRight.Visible = false
+	zoneMask.Visible = false
+	safeRing.Visible = false
+	nextRing.Visible = false
+	zoneTimer.Visible = false
+	zoneStatus.Visible = false
+end
+
+-- Project the latest zone state onto the minimap. Reads the live mapRange so it stays
+-- aligned after a dungeon rebuild. Called on every ZoneUpdated tick (10 Hz).
+local function renderZone()
+	local s = zoneState
+	if not s or s.phaseType == "cleared" or not s.currentCenter or s.currentRadius == math.huge then
+		hideZone()
+		return
+	end
+
+	local c = s.currentCenter
+	local u, v = worldToUV(c.X, c.Z)
+	local r = s.currentRadius / mapRange
+	local left = math.clamp(u - r, 0, 1)
+	local right = math.clamp(u + r, 0, 1)
+	local top = math.clamp(v - r, 0, 1)
+	local bottom = math.clamp(v + r, 0, 1)
+
+	-- 4 rectangles filling everything outside the circle's bounding box.
+	darkTop.Position = UDim2.fromScale(0, 0)
+	darkTop.Size = UDim2.fromScale(1, top)
+	darkBottom.Position = UDim2.fromScale(0, bottom)
+	darkBottom.Size = UDim2.fromScale(1, 1 - bottom)
+	darkLeft.Position = UDim2.fromScale(0, top)
+	darkLeft.Size = UDim2.fromScale(left, bottom - top)
+	darkRight.Position = UDim2.fromScale(right, top)
+	darkRight.Size = UDim2.fromScale(1 - right, bottom - top)
+	darkTop.Visible, darkBottom.Visible, darkLeft.Visible, darkRight.Visible = true, true, true, true
+
+	-- Inscribed-circle mask over the bounding box (if an asset is configured).
+	if ZONE_MASK_IMAGE ~= "" then
+		zoneMask.Position = UDim2.fromScale(u, v)
+		zoneMask.Size = UDim2.fromScale(2 * r, 2 * r)
+		zoneMask.Visible = true
+	end
+
+	-- Safe-zone edge ring.
+	safeRing.Position = UDim2.fromScale(u, v)
+	safeRing.Size = UDim2.fromScale(2 * r, 2 * r)
+	safeRing.Visible = true
+
+	-- Next-zone preview ring — only during PAUSE, when a target exists.
+	if s.phaseType == "pause" and s.nextCenter and s.nextRadius then
+		local nu, nv = worldToUV(s.nextCenter.X, s.nextCenter.Z)
+		local nr = s.nextRadius / mapRange
+		nextRing.Position = UDim2.fromScale(nu, nv)
+		nextRing.Size = UDim2.fromScale(2 * nr, 2 * nr)
+		nextRing.Visible = true
+	else
+		nextRing.Visible = false
+	end
+
+	-- Status + countdown.
+	local statusText = ""
+	if s.phaseType == "pause" then
+		statusText = "DARKNESS CLOSING IN"
+	elseif s.phaseType == "shrink" then
+		statusText = "DARKNESS MOVING"
+	elseif s.phaseType == "final" then
+		statusText = "FINAL ZONE"
+	end
+	zoneStatus.Text = statusText
+	zoneStatus.Visible = statusText ~= ""
+
+	if s.phaseType == "final" then
+		zoneTimer.Visible = false
+	else
+		zoneTimer.Text = fmtZoneTime(s.timeRemaining)
+		zoneTimer.Visible = true
+	end
+end
+
+do
+	local zoneRemote = ZoneShared:WaitForChild("ZoneUpdated", 30)
+	if zoneRemote and zoneRemote:IsA("RemoteEvent") then
+		(zoneRemote :: RemoteEvent).OnClientEvent:Connect(function(state)
+			zoneState = state
+			renderZone()
+		end)
+	end
+end
+
+-- ─────────────────────────────────────────
 -- LIVE UPDATES
 -- ─────────────────────────────────────────
 

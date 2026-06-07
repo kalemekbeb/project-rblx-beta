@@ -479,6 +479,62 @@ check("2-wide off the right edge is nil", IC.footprintCells(10, 2, 1) == nil)
 check("4-tall off the bottom edge is nil", IC.footprintCells(21, 1, 4) == nil)
 
 ----------------------------------------------------------------------
+section("ZoneMath — battle-royale zone geometry")
+----------------------------------------------------------------------
+local ZoneMath = harness.loadPath("src/server/Modules/ZoneMath.luau")
+
+-- randomNextCircle: the next circle must always be fully contained in the current
+-- one (offset.Magnitude + nextRadius <= currentRadius) across many seeds.
+do
+	local contained = true
+	for seed = 1, 200 do
+		local nx, nz = ZoneMath.randomNextCircle(50, 50, 100, 40, harness.newRandom(seed))
+		local dist = math.sqrt((nx - 50) ^ 2 + (nz - 50) ^ 2)
+		if dist + 40 > 100 + 1e-6 then
+			contained = false
+		end
+	end
+	check("randomNextCircle keeps next circle inside current", contained)
+end
+
+-- When the next radius isn't smaller, the center can't move (no room to offset).
+do
+	local nx, nz = ZoneMath.randomNextCircle(12, -7, 30, 30, harness.newRandom(1))
+	check("randomNextCircle equal radius → center unchanged", nx == 12 and nz == -7)
+	local bx, bz = ZoneMath.randomNextCircle(12, -7, 30, 45, harness.newRandom(1))
+	check("randomNextCircle bigger next → center unchanged", bx == 12 and bz == -7)
+end
+
+-- Deterministic for a fixed seed.
+do
+	local ax, az = ZoneMath.randomNextCircle(0, 0, 100, 25, harness.newRandom(77))
+	local bx, bz = ZoneMath.randomNextCircle(0, 0, 100, 25, harness.newRandom(77))
+	check("randomNextCircle deterministic for fixed seed", ax == bx and az == bz)
+end
+
+-- lerpCircle: endpoints and midpoint, plus t clamping.
+do
+	local x0, z0, r0 = ZoneMath.lerpCircle(0, 0, 100, 10, 20, 40, 0)
+	check("lerpCircle t=0 → A", x0 == 0 and z0 == 0 and r0 == 100)
+	local x1, z1, r1 = ZoneMath.lerpCircle(0, 0, 100, 10, 20, 40, 1)
+	check("lerpCircle t=1 → B", x1 == 10 and z1 == 20 and r1 == 40)
+	local xm, zm, rm = ZoneMath.lerpCircle(0, 0, 100, 10, 20, 40, 0.5)
+	check("lerpCircle midpoint", xm == 5 and zm == 10 and rm == 70)
+	local xc, _, rc = ZoneMath.lerpCircle(0, 0, 100, 10, 20, 40, 2)
+	check("lerpCircle clamps t>1 to B", xc == 10 and rc == 40)
+	local xn, _, rn = ZoneMath.lerpCircle(0, 0, 100, 10, 20, 40, -1)
+	check("lerpCircle clamps t<0 to A", xn == 0 and rn == 100)
+end
+
+-- isOutside: edge is inside; beyond is outside; center is inside.
+do
+	check("isOutside center is inside", ZoneMath.isOutside(0, 0, 0, 0, 10) == false)
+	check("isOutside exactly on edge is inside", ZoneMath.isOutside(10, 0, 0, 0, 10) == false)
+	check("isOutside beyond edge is outside", ZoneMath.isOutside(11, 0, 0, 0, 10) == true)
+	check("isOutside ignores Y (uses X/Z only)", ZoneMath.isOutside(3, 4, 0, 0, 10) == false)
+end
+
+----------------------------------------------------------------------
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
 	process.exit(1)
