@@ -23,6 +23,7 @@ local RoomBuilder = require(script.Parent.RoomBuilder)
 local RoomLibrary = require(script.Parent.RoomLibrary)
 local WinExit = require(script.Parent.WinExit)
 local InteractableSpawner = require(script.Parent.InteractableSpawner)
+local Spawner = require(script.Parent.Spawner)
 
 local Generator = {}
 
@@ -174,6 +175,11 @@ function Generator.build(seedOverride: number?): BuildResult
 	-- Interactables (chests / shrines / traps / ground loot) from each room's
 	-- Spawns markers, using the SAME rng so a seed reproduces identical spawns.
 	InteractableSpawner.populate(dungeonFolder, rng)
+
+	-- Dormant bone-pile enemies on the room "Enemy" markers (same rng → the same
+	-- seed always heaps bones in the same spots). They only wake when a player
+	-- gets close; the BonePileManager drives that at runtime off the "BonePile" tag.
+	Spawner.spawnBonePiles(dungeonFolder, rng)
 
 	local spawnCenter = Placer.worldPosition(grid.entrance.row, grid.entrance.col)
 	local spawnCFrame = CFrame.new(spawnCenter + Vector3.new(0, 5, 0))

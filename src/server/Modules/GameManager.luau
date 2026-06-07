@@ -35,7 +35,6 @@ local ServerScriptService = game:GetService("ServerScriptService")
 local USE_MODULAR = Config.MODULAR_DUNGEON ~= nil and Config.MODULAR_DUNGEON.MODE == "runs"
 
 local _modularGen: any = nil
-local _modularSpawner: any = nil
 local function modularFolder(): Instance
 	return ServerScriptService:WaitForChild("Server"):WaitForChild("ModularDungeon")
 end
@@ -45,12 +44,9 @@ local function modularGen(): any
 	end
 	return _modularGen
 end
-local function modularSpawner(): any
-	if not _modularSpawner then
-		_modularSpawner = require((modularFolder() :: any):WaitForChild("Spawner"))
-	end
-	return _modularSpawner
-end
+-- NOTE: enemies are no longer spawned here. Generator.build() lays down dormant
+-- bone piles from the room "Enemy" markers, and the BonePileManager (its own
+-- bootstrap) wakes/chases/reforms them at runtime off the "BonePile" tag.
 
 -- DataStore handles are optional: in Studio without API services they throw at
 -- construction, which would kill the entire module. Guard so the run loop still
@@ -510,15 +506,9 @@ local function doRun(): RunResult
 
 	hookDisconnects(runDoneSignal)
 
-	-- Populate the dungeon with monsters read from the room tags (modular only).
-	if USE_MODULAR then
-		local dungeonFolder = Workspace:FindFirstChild("Dungeon")
-		if dungeonFolder then
-			pcall(function()
-				modularSpawner().spawnForDungeon(dungeonFolder, Random.new())
-			end)
-		end
-	end
+	-- Enemies are already standing as dormant bone piles (built during
+	-- Generator.build from the room "Enemy" markers) and the BonePileManager is
+	-- already watching them — nothing to spawn here.
 
 	local exitPos = dungeon.exitPart and dungeon.exitPart.Position or dungeon.spawnCFrame.Position
 	startDarkness(dungeon.spawnCFrame.Position, exitPos)

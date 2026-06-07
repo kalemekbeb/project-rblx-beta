@@ -508,6 +508,13 @@ local NORMAL_SLOTS = {
 	{ name = "Loot_A", spawnType = "Loot", pos = Vector3.new(0, 0, -10) },
 	{ name = "Loot_B", spawnType = "Loot", pos = Vector3.new(0, 0, 10) },
 	{ name = "Loot_C", spawnType = "Loot", pos = Vector3.new(-9, 0, -2) },
+	-- Enemy markers → dormant bone piles (the Spawner picks how many fill). Kept
+	-- toward the interior and clear of the centred doorways so a pile never blocks
+	-- a passage. Set an "EnemyType" attribute on a marker to choose a variant.
+	{ name = "Enemy_A", spawnType = "Enemy", pos = Vector3.new(-6, 0, -6) },
+	{ name = "Enemy_B", spawnType = "Enemy", pos = Vector3.new(6, 0, 6) },
+	{ name = "Enemy_C", spawnType = "Enemy", pos = Vector3.new(7, 0, -10) },
+	{ name = "Enemy_D", spawnType = "Enemy", pos = Vector3.new(-10, 0, 7) },
 }
 
 -- Build a "Spawns" folder of marker parts on a room model.
@@ -681,11 +688,17 @@ function RoomBuilder.buildBoss(rng: Random): Model
 	buildBonePile(model, Vector3.new(-R - 4, 0, R + 3), rng)
 	buildBonePile(model, Vector3.new(R + 4, 0, R + 4), rng)
 
-	-- Boss spawn slots: a guaranteed high-tier chest in front of the throne + loot.
+	-- Boss spawn slots: a guaranteed high-tier chest in front of the throne + loot,
+	-- plus guard bone piles flanking the approach to the throne (the 2×2 lair is
+	-- big, so these sit well inside the perimeter doorways at ±RS/2).
 	addSpawnMarkers(model, {
 		{ name = "Chest_Throne", spawnType = "Chest", pos = Vector3.new(0, 0, -half + 16) },
 		{ name = "Loot_L", spawnType = "Loot", pos = Vector3.new(-14, 0, 14) },
 		{ name = "Loot_R", spawnType = "Loot", pos = Vector3.new(14, 0, 14) },
+		{ name = "Enemy_GuardL", spawnType = "Enemy", pos = Vector3.new(-16, 0, -2) },
+		{ name = "Enemy_GuardR", spawnType = "Enemy", pos = Vector3.new(16, 0, -2) },
+		{ name = "Enemy_GuardC", spawnType = "Enemy", pos = Vector3.new(0, 0, 16) },
+		{ name = "Enemy_GuardF", spawnType = "Enemy", pos = Vector3.new(0, 0, 26) },
 	})
 
 	-- Anchor (PrimaryPart). Door capping is handled by the Generator's perimeter pass.

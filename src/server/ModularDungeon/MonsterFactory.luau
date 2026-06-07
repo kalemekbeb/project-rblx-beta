@@ -65,9 +65,13 @@ local function makeMotor(name: string, p0: Part, p1: Part, c0: CFrame, c1: CFram
 end
 
 -- Build and parent a monster.
--- params: parent (Instance to hold the NPC), spawnPos (Vector3, floor level), spec
--- returns: the Model (tagged "Skeleton")
-function MonsterFactory.build(parent: Instance, spawnPos: Vector3, spec: MonsterSpec): Model
+-- params: parent (Instance to hold the NPC), spawnPos (Vector3, floor level), spec,
+--         tagName (string?) — CollectionService tag to apply. Defaults to
+--         "Skeleton" (adopted by the legacy tag-driven SkeletonAI). Pass "" to
+--         apply NO tag — the bone-pile system runs its own AI and must NOT be
+--         picked up by the legacy loop as well.
+-- returns: the Model
+function MonsterFactory.build(parent: Instance, spawnPos: Vector3, spec: MonsterSpec, tagName: string?): Model
 	local model = Instance.new("Model")
 	model.Name = spec.name
 
@@ -124,7 +128,11 @@ function MonsterFactory.build(parent: Instance, spawnPos: Vector3, spec: Monster
 	model:SetAttribute("AttackDamage", spec.damage)
 
 	model.Parent = parent
-	CollectionService:AddTag(model, "Skeleton")
+	-- nil → default "Skeleton"; "" → no tag at all (bone-pile skeletons).
+	local tag = if tagName == nil then "Skeleton" else tagName
+	if tag ~= "" then
+		CollectionService:AddTag(model, tag)
+	end
 	return model
 end
 

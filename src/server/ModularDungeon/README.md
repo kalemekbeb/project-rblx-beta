@@ -22,9 +22,9 @@ Rooms are built two ways:
 | `Doors` | An interactable wooden door (press E to swing open/closed) placed in each shared doorway. |
 | `RoomLibrary` | Indexes imported Models by type & base mask; `tryPick` finds one that fits under rotation (nil → fall back to procedural). |
 | `Placer` | `place` imported Models (rotate + cap extras); `placeBuilt` procedural ones; both anchor + tag the room. |
-| `Generator` | Orchestrates: seed → grid → per-cell (imported or built) → doors → monsters' tags → interactables. |
+| `Generator` | Orchestrates: seed → grid → per-cell (imported or built) → doors → interactables → bone piles. |
 | `init.server.luau` | Builds on server start in `"standalone"` MODE. |
-| `MonsterFactory` / `Spawner` | Tag-driven monster spawning (skeleton placeholders, per-type stats). |
+| **Enemies** | `SkeletonTypes` (data: per-variant stats) · `Spawner` (picks which `Enemy` markers become dormant bone piles, seeded) · `BonePile` (builds the dormant pile + assembles the live skeleton) · `MonsterFactory` (the R6 rig) · `BonePileManager` (runtime: proximity wake → chase → leash → reform, all server-side). |
 | **Interactables** | `LootTables` `ChestTypes` `ShrineTypes` `TrapTypes` `SpawnRules` (data) · `SpawnMath` `LootRoller` `SpawnPlanner` (pure rolls/decisions) · `Chest` `Shrine` `Trap` `GroundLoot` `Rewards` `BuffManager` (server behaviour) · `InteractableSpawner` (orchestrates, seeded). |
 
 ## Connectivity
@@ -39,10 +39,9 @@ Normal rooms get a random theme from `NORMAL_THEMES` (Dining, Library, Prison, A
 Crypt, Barracks, Storage). Boss / Entrance / Treasure rooms use their own layouts. Room
 height varies per theme (`WALL_HEIGHT_MIN..MAX`).
 
-No monsters spawn yet, but every placed room is **tagged** for a future spawner via
-attributes: `RoomType`, `Theme`, `EncounterTag` (`Safe`/`Pack`/`Elite`/`Boss`),
-`MonsterPool` (comma list from the project roster), `GridRow`, `GridCol`. Treasure chests
-carry a `PotentialMimic` attribute as a hook.
+Every placed room is **tagged** with attributes other systems read: `RoomType`, `Theme`,
+`GridRow`, `GridCol` (plus legacy `EncounterTag` / `MonsterPool`, kept for the minimap and
+roster reference). Treasure chests carry a `PotentialMimic` attribute as a hook.
 
 ## Reproducibility
 
@@ -77,8 +76,8 @@ rooms get one automatically). To make an imported Blender room spawn interactabl
 1. Add a **Folder named `Spawns`** under the room Model.
 2. Inside it, add small **Part** markers — `Anchored = true`, `CanCollide = false`,
    `Transparency = 1` — one per candidate slot, on the floor where the thing should appear.
-3. On each marker, add a **string attribute `SpawnType`** = `Chest`, `Shrine`, `Trap`, or
-   `Loot` (`Enemy` is reserved for the monster spawner).
+3. On each marker, add a **string attribute `SpawnType`** = `Chest`, `Shrine`, `Trap`,
+   `Loot`, or `Enemy` (see "Placing enemy bone piles" below).
 4. Give markers **unique names** (e.g. `Chest_A`, `Trap_1`) — the spawner processes them in
    name order for deterministic results.
 
@@ -98,21 +97,50 @@ through `ProximityPrompt.Triggered` (server-validated) — the client is never t
 Behaviour is controlled by `Config.MODULAR_DUNGEON.MODE` (in the shared Config):
 
 - **`"runs"`** (default) — `GameManager` builds the modular dungeon each run and drives the
-  full loop: spawn at the entrance, monsters from the room tags (`Spawner`), the escape hatch
-  win sequence, and darkness shrinking toward the hatch. Cleanup destroys it and resets
+  full loop: spawn at the entrance, the escape hatch win sequence, and darkness shrinking
+  toward the hatch. Enemies are already standing as dormant bone piles (laid down during
+  `Generator.build`), so there's nothing to spawn at run start. Cleanup destroys it and resets
   lighting. The legacy `Server/Modules/DungeonGenerator` and `SkeletonSpawner` stand down.
 - **`"standalone"`** — `init.server.luau` auto-builds one dungeon on server start and lets you
-  free-roam it (no run loop, no darkness) for look-and-feel testing.
+  free-roam it (no run loop, no darkness) for look-and-feel testing. Bone piles still wake.
 - **`"off"`** — the modular dungeon is ignored; the legacy 3×3 generator runs.
 
 GameManager talks to the dungeon through `Generator.build()` / `.destroy()` /
-`.applyLighting()` / `.resetLighting()`, and `Spawner.spawnForDungeon(folder, rng)`.
-`build()` returns `{ seed, dungeonFolder, spawnCFrame, entrance, boss, exitPart, exitPosition }`.
+`.applyLighting()` / `.resetLighting()`. `build()` returns
+`{ seed, dungeonFolder, spawnCFrame, entrance, boss, exitPart, exitPosition }` and lays down
+the dormant bone piles internally (`Spawner.spawnBonePiles`, same seed).
 
-### Monsters
+### Enemies: dormant bone piles
 
-`Spawner` reads each room's `EncounterTag` + `MonsterPool` attributes: Safe rooms stay empty,
-Pack rooms get a small group, Treasure rooms an elite + adds, the Boss lair a boss + guards
-(capped by `DungeonConfig.MAX_MONSTERS`). Every monster is currently the code-built skeleton
-(`MonsterFactory`) tinted/named per type with per-instance stats (`MONSTER_STATS`); they're
-tagged `Skeleton` so the existing `SkeletonAI` drives them. Swap in real models/AI per type later.
+Enemies don't spawn in waves. At generation, `Spawner.spawnBonePiles` turns a chosen subset
+of each room's `Enemy` markers into **dormant bone piles** (tagged `BonePile`). At runtime the
+`BonePileManager` (its own bootstrap, `Server/BonePileManager.server.luau`) watches them:
+
+1. On a throttled `DungeonConfig.BONE_PILE_TICK` sweep it checks player proximity, but only for
+   piles in rooms that currently hold a player (empty rooms cost nothing).
+2. A player inside a pile's `DetectRadius` **wakes** it: the pile rattles for `WakeTime` (a
+   window to back off), then a live skeleton assembles in its place.
+3. The skeleton **pathfinds** to the nearest player, repaths on a timer, and attacks on
+   cooldown — all damage is applied on the **server** via `PlayerLoadout.applyDamage`.
+4. **Leash**: if every player gets beyond `LeashRadius` of the pile's origin, the skeleton
+   walks home and reforms into a dormant pile.
+5. **Death**: it reforms after `RespawnCooldown` if the variant's `Reform = true`, else the
+   kill is permanent for that run.
+
+Every number above lives in **`SkeletonTypes`** — adding a new enemy variant means editing
+that one table and nothing else. How *many* piles a room gets is `DungeonConfig.ENEMY_PILES_BY_TYPE`
+(clamped to `MAX_BONE_PILES`); concurrent woken skeletons are capped by `MAX_ACTIVE_SKELETONS`.
+
+#### Placing `Enemy` markers in your rooms
+
+1. Add a small Part marker to the room's **`Spawns`** folder (`Anchored`, `CanCollide = false`,
+   `Transparency = 1`) on the floor where bones should heap.
+2. Set its string attribute **`SpawnType` = `Enemy`**.
+3. Give it a **unique name** (e.g. `Enemy_A`) — markers fill in name order, deterministically.
+4. (Optional) Add a string attribute **`EnemyType`** = a variant name from `SkeletonTypes`
+   (e.g. `BasicSkeleton`). Omit it to use the default.
+5. Keep markers a few studs clear of doorways so a woken skeleton never blocks a passage, and
+   leave space overhead — the skeleton stands up roughly where the pile sat.
+
+Place as many `Enemy` markers as you like; `ENEMY_PILES_BY_TYPE` decides how many actually
+fill, so extra markers just give the seeded picker more spots to choose from.

@@ -89,9 +89,32 @@ DungeonConfig.NORMAL_THEMES = {
 	"Storage",
 }
 
--- ── Encounters (data only — no spawner yet) ──────────────────────────────────
--- Each placed room is tagged with an EncounterTag + a MonsterPool string so a
--- future spawn system can read straight off the room. Nothing spawns yet.
+-- ── Bone-pile enemies ─────────────────────────────────────────────────────────
+-- Enemies spawn as DORMANT bone piles on a room's "Enemy" markers and only wake
+-- when a player gets close (see Spawner + BonePileManager + SkeletonTypes). These
+-- numbers decide HOW MANY of a room's Enemy markers heap into piles; the per-enemy
+-- stats (health, detect radius, wake time, leash, …) live in SkeletonTypes.
+--
+-- {min, max} piles per room type (clamped to the markers actually in the room).
+DungeonConfig.ENEMY_PILES_BY_TYPE = {
+	Entrance = { min = 0, max = 0 }, -- safe landing room
+	Normal = { min = 1, max = 2 },
+	Treasure = { min = 1, max = 3 }, -- loot is guarded
+	Boss = { min = 3, max = 4 },     -- guards flanking the lair
+}
+
+-- Hard cap on dormant piles per dungeon (placement-time guard).
+DungeonConfig.MAX_BONE_PILES = 24
+
+-- Runtime guards for the BonePileManager (perf — pathfinding is the costly part).
+DungeonConfig.BONE_PILE_TICK = 0.25       -- seconds between proximity sweeps
+DungeonConfig.MAX_ACTIVE_SKELETONS = 12   -- woken skeletons live at once
+
+-- ── Encounters (LEGACY — kept for the data the Grid/Placer still stamp) ───────
+-- EncounterTag + MonsterPool are still written onto each room by the Grid/Placer,
+-- but the live wave/pack spawner that consumed them has been replaced by the
+-- bone-pile system above. The tables below are retained as a monster roster /
+-- reference and for the minimap colours; nothing spawns waves from them anymore.
 -- Encounter tiers: "Safe" | "Pack" | "Elite" | "Boss".
 DungeonConfig.ENCOUNTER_BY_TYPE = {
 	Entrance = "Safe",

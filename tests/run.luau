@@ -205,40 +205,61 @@ do
 end
 
 ----------------------------------------------------------------------
-section("Spawner — encounter planning")
+section("Spawner — bone-pile planning")
 ----------------------------------------------------------------------
 local Spawner = harness.load("Spawner")
 local srng = harness.newRandom(3)
 
-check("Safe → no monsters", #Spawner.planRoom("Safe", { "Zombie" }, srng) == 0)
-check("empty pool → no monsters", #Spawner.planRoom("Pack", {}, srng) == 0)
+-- Entrance band is {0,0} → never any piles, even with markers available.
+check("Entrance → no piles", #Spawner.planRoom("Entrance", 4, srng) == 0)
+-- No markers → nothing to fill regardless of room type.
+check("zero markers → no piles", #Spawner.planRoom("Normal", 0, srng) == 0)
+
+-- Helper: indices must be within [1, markerCount], unique, and ascending.
+local function validIndices(list, markerCount)
+	local seen = {}
+	local prev = 0
+	for _, idx in list do
+		if idx < 1 or idx > markerCount then return false end
+		if seen[idx] then return false end
+		if idx <= prev then return false end -- ascending & distinct
+		seen[idx] = true
+		prev = idx
+	end
+	return true
+end
 
 do
-	local p = Spawner.planRoom("Pack", { "Zombie", "Mummy" }, srng)
-	check("Pack count within configured range", #p >= Config.SPAWN_COUNTS.Pack.min and #p <= Config.SPAWN_COUNTS.Pack.max)
-	local fromPool = true
-	for _, n in p do
-		if n ~= "Zombie" and n ~= "Mummy" then
-			fromPool = false
+	local nRule = Config.ENEMY_PILES_BY_TYPE.Normal
+	local allOk, countOk = true, true
+	for _ = 1, 40 do
+		local p = Spawner.planRoom("Normal", 4, srng)
+		if not validIndices(p, 4) then allOk = false end
+		if #p < nRule.min or #p > nRule.max then countOk = false end
+	end
+	check("Normal piles within configured band", countOk)
+	check("Normal indices valid (unique, sorted, in range)", allOk)
+end
+
+do
+	-- Boss band {3,4} but only 2 markers → clamps to 2.
+	local p = Spawner.planRoom("Boss", 2, srng)
+	check("Boss clamps target to marker count", #p == 2)
+	check("Boss clamped indices valid", validIndices(p, 2))
+end
+
+do
+	-- Determinism: same seed → identical plan.
+	local a = Spawner.planRoom("Treasure", 5, harness.newRandom(99))
+	local b = Spawner.planRoom("Treasure", 5, harness.newRandom(99))
+	local same = #a == #b
+	if same then
+		for i = 1, #a do
+			if a[i] ~= b[i] then same = false end
 		end
 	end
-	check("Pack monsters drawn from the pool", fromPool)
+	check("planRoom is deterministic for a fixed seed", same)
 end
-
-do
-	local p = Spawner.planRoom("Elite", { "Wraith" }, srng)
-	check("Elite leads with the elite", p[1] == "Wraith")
-	check("Elite has at least one add", #p >= 1 + Config.SPAWN_COUNTS.EliteAdds.min)
-end
-
-do
-	local p = Spawner.planRoom("Boss", { "Lich" }, srng)
-	check("Boss leads with the boss", p[1] == "Lich")
-	check("Boss has guards", #p >= 1 + Config.SPAWN_COUNTS.BossGuards.min)
-end
-
-check("specFor known monster uses its stats", Spawner.specFor("Lich").health == Config.MONSTER_STATS["Lich"].health)
-check("specFor unknown falls back to default", Spawner.specFor("Nonexistent").health == Config.MONSTER_DEFAULT.health)
 
 ----------------------------------------------------------------------
 section("SpawnMath + loot rolls")

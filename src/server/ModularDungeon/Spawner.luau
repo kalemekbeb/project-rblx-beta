@@ -1,136 +1,138 @@
 --!strict
 -- Spawner.luau (ModuleScript)
--- Reads the room tags the Generator left behind (EncounterTag + MonsterPool) and
--- populates the dungeon with monsters via MonsterFactory. Entrance/Safe rooms
--- stay empty; normal rooms get a small pack; treasure rooms an elite + adds; the
--- boss lair a boss + guards. A global cap keeps pathfinding cost in check.
+-- Decides which of a room's "Enemy" markers become DORMANT BONE PILES, and builds
+-- them. This replaces the old wave/pack monster spawner: nothing spawns as a live
+-- skeleton at generation time anymore — every enemy starts as a quiet pile of
+-- bones and only wakes when a player walks up to it (see BonePileManager).
 --
--- planRoom() is pure (tags + rng → list of monster names) so it's unit-testable;
--- spawnForDungeon() does the Instance work.
+-- Determinism: planRoom() is pure (room type + marker count + rng → which markers
+-- fill), and spawnBonePiles() walks rooms in (row,col) order and markers in name
+-- order through the map's single seeded rng. So a given seed always heaps bones in
+-- the same spots — but WAKING is driven by live player proximity, never the seed.
+--
+-- planRoom() is Instance-free so it can be unit-tested headlessly.
 
 local Config = require(script.Parent.DungeonConfig)
-local MonsterFactory = require(script.Parent.MonsterFactory)
+local BonePile = require(script.Parent.BonePile)
+local SkeletonTypes = require(script.Parent.SkeletonTypes)
 
 local Spawner = {}
 
--- Fixed support types (defined in MONSTER_STATS) used as weaker adds/guards.
-local ELITE_ADD = "Skeleton Swordman"
-local BOSS_GUARD = "Skeleton Guardsman"
-
--- Decide which monsters a room should contain.
--- params: encounterTag ("Safe"/"Pack"/"Elite"/"Boss"), pool ({string}), rng
--- returns: { string } — monster type names (possibly empty)
-function Spawner.planRoom(encounterTag: string, pool: { string }, rng: Random): { string }
-	local names: { string } = {}
-	if encounterTag == "Safe" or #pool == 0 then
-		return names
-	end
-	local function pick(): string
-		return pool[rng:NextInteger(1, #pool)]
+-- Decide which Enemy markers in a room become piles.
+-- Reads Config.ENEMY_PILES_BY_TYPE for a {min,max} band, clamps to the markers
+-- actually available, then picks that many distinct markers. Returns the chosen
+-- marker indices SORTED ascending (stable for a given rng).
+-- params: roomType (string), markerCount (number of Enemy markers), rng (Random)
+-- returns: { number } — 1-based marker indices to fill (possibly empty)
+function Spawner.planRoom(roomType: string, markerCount: number, rng: Random): { number }
+	local chosen: { number } = {}
+	if markerCount <= 0 then
+		return chosen
 	end
 
-	if encounterTag == "Pack" then
-		local n = rng:NextInteger(Config.SPAWN_COUNTS.Pack.min, Config.SPAWN_COUNTS.Pack.max)
-		for _ = 1, n do
-			table.insert(names, pick())
-		end
-	elseif encounterTag == "Elite" then
-		table.insert(names, pick()) -- the elite / sub-boss
-		local n = rng:NextInteger(Config.SPAWN_COUNTS.EliteAdds.min, Config.SPAWN_COUNTS.EliteAdds.max)
-		for _ = 1, n do
-			table.insert(names, ELITE_ADD)
-		end
-	elseif encounterTag == "Boss" then
-		table.insert(names, pick()) -- the boss
-		local n = rng:NextInteger(Config.SPAWN_COUNTS.BossGuards.min, Config.SPAWN_COUNTS.BossGuards.max)
-		for _ = 1, n do
-			table.insert(names, BOSS_GUARD)
-		end
+	local rule = Config.ENEMY_PILES_BY_TYPE[roomType] or Config.ENEMY_PILES_BY_TYPE.Normal
+	local lo = math.max(0, rule.min or 0)
+	local hi = math.max(lo, rule.max or 0)
+	-- Never ask for more piles than there are markers to host them.
+	lo = math.min(lo, markerCount)
+	hi = math.min(hi, markerCount)
+	if hi <= 0 then
+		return chosen
 	end
-	return names
+
+	local target = rng:NextInteger(lo, hi)
+	if target <= 0 then
+		return chosen
+	end
+
+	-- Build the candidate index list and partial Fisher–Yates shuffle for `target`
+	-- distinct picks (deterministic given the rng).
+	local pool: { number } = {}
+	for i = 1, markerCount do
+		pool[i] = i
+	end
+	for i = 1, target do
+		local j = rng:NextInteger(i, markerCount)
+		pool[i], pool[j] = pool[j], pool[i]
+		table.insert(chosen, pool[i])
+	end
+
+	table.sort(chosen)
+	return chosen
 end
 
--- Resolve a monster name to a full spec (falls back to the default stats).
--- params: name (string)
--- returns: MonsterFactory.MonsterSpec
-function Spawner.specFor(name: string): MonsterFactory.MonsterSpec
-	local s = Config.MONSTER_STATS[name] or Config.MONSTER_DEFAULT
-	return { name = name, health = s.health, speed = s.speed, damage = s.damage, color = s.color }
-end
-
--- Parse a "MonsterPool" attribute ("Zombie,Mummy") into a list.
-local function parsePool(text: any): { string }
-	local pool: { string } = {}
-	if typeof(text) == "string" then
-		for tok in string.gmatch(text, "[^,]+") do
-			local trimmed = (string.gsub(tok, "^%s*(.-)%s*$", "%1"))
-			if trimmed ~= "" then
-				table.insert(pool, trimmed)
-			end
-		end
-	end
-	return pool
-end
-
--- Spawn monsters into a built dungeon, reading each room's tags. Monsters are
--- parented under the dungeon folder so teardown removes them. Set-piece rooms
--- (boss, then elite) are filled first so the cap favours them.
--- params: dungeonFolder (Folder), rng (Random)
--- returns: number of monsters spawned
-function Spawner.spawnForDungeon(dungeonFolder: Instance, rng: Random): number
-	local roomSizeAttr = dungeonFolder:GetAttribute("RoomSize")
-	local roomSize = (typeof(roomSizeAttr) == "number") and roomSizeAttr or Config.ROOM_SIZE
-
-	-- Collect non-Safe rooms and order them boss → elite → pack.
+-- Collect placed rooms (Models stamped with GridRow/GridCol) in (row,col) order.
+local function orderedRooms(dungeonFolder: Instance): { Model }
 	local rooms: { Model } = {}
 	for _, m in dungeonFolder:GetChildren() do
-		if m:IsA("Model") then
-			local tag = m:GetAttribute("EncounterTag")
-			if typeof(tag) == "string" and tag ~= "Safe" then
-				table.insert(rooms, m)
-			end
+		if m:IsA("Model") and typeof(m:GetAttribute("GridRow")) == "number" and typeof(m:GetAttribute("GridCol")) == "number" then
+			table.insert(rooms, m)
 		end
 	end
-	local priority = { Boss = 1, Elite = 2, Pack = 3 }
 	table.sort(rooms, function(a, b)
-		local pa = priority[a:GetAttribute("EncounterTag")] or 9
-		local pb = priority[b:GetAttribute("EncounterTag")] or 9
-		return pa < pb
+		local ar, br = a:GetAttribute("GridRow") :: number, b:GetAttribute("GridRow") :: number
+		if ar ~= br then
+			return ar < br
+		end
+		return (a:GetAttribute("GridCol") :: number) < (b:GetAttribute("GridCol") :: number)
 	end)
+	return rooms
+end
 
+-- Read a room's "Enemy" Spawns markers (BaseParts with SpawnType == "Enemy"),
+-- sorted by name for a stable order.
+local function orderedEnemyMarkers(room: Model): { BasePart }
+	local spawns = room:FindFirstChild("Spawns")
+	if not spawns then
+		return {}
+	end
+	local parts: { BasePart } = {}
+	for _, child in spawns:GetChildren() do
+		if child:IsA("BasePart") and child:GetAttribute("SpawnType") == "Enemy" then
+			table.insert(parts, child)
+		end
+	end
+	table.sort(parts, function(a, b)
+		return a.Name < b.Name
+	end)
+	return parts
+end
+
+-- Build dormant bone piles across the whole dungeon from the Enemy markers.
+-- Piles are parented under their room Model so a dungeon teardown removes them.
+-- params: dungeonFolder (Folder), rng (Random — the map's generation rng)
+-- returns: number of piles placed
+function Spawner.spawnBonePiles(dungeonFolder: Instance, rng: Random): number
 	local total = 0
-	for _, m in rooms do
-		if total >= Config.MAX_MONSTERS then
+	local cap = Config.MAX_BONE_PILES or math.huge
+
+	for _, room in orderedRooms(dungeonFolder) do
+		if total >= cap then
 			break
 		end
-		local tag = m:GetAttribute("EncounterTag") :: string
-		local pool = parsePool(m:GetAttribute("MonsterPool"))
-		local names = Spawner.planRoom(tag, pool, rng)
+		local roomType = room:GetAttribute("RoomType")
+		roomType = if typeof(roomType) == "string" then roomType else "Normal"
 
-		local row = m:GetAttribute("GridRow")
-		local col = m:GetAttribute("GridCol")
-		if typeof(row) == "number" and typeof(col) == "number" then
-			local spanR = m:GetAttribute("RoomSpanRows")
-			local spanC = m:GetAttribute("RoomSpanCols")
-			spanR = (typeof(spanR) == "number") and spanR or 1
-			spanC = (typeof(spanC) == "number") and spanC or 1
-			local cx = (col - 1 + (spanC - 1) / 2) * roomSize
-			local cz = (row - 1 + (spanR - 1) / 2) * roomSize
-			local jitter = roomSize / 2 - 4
+		local markers = orderedEnemyMarkers(room)
+		if #markers == 0 then
+			continue
+		end
 
-			for _, name in names do
-				if total >= Config.MAX_MONSTERS then
-					break
-				end
-				local jx = (rng:NextNumber() * 2 - 1) * jitter
-				local jz = (rng:NextNumber() * 2 - 1) * jitter
-				MonsterFactory.build(dungeonFolder, Vector3.new(cx + jx, 0, cz + jz), Spawner.specFor(name))
-				total += 1
+		for _, index in Spawner.planRoom(roomType, #markers, rng) do
+			if total >= cap then
+				break
 			end
+			local marker = markers[index]
+			-- A marker may name a specific variant via an EnemyType attribute;
+			-- otherwise the pile uses the default skeleton.
+			local enemyType = marker:GetAttribute("EnemyType")
+			enemyType = if typeof(enemyType) == "string" then enemyType else SkeletonTypes.DEFAULT
+			BonePile.build(room, CFrame.new(marker.Position), enemyType)
+			total += 1
 		end
 	end
 
-	print(string.format("[ModularDungeon] Spawned %d monsters across the dungeon.", total))
+	print(string.format("[ModularDungeon] Placed %d dormant bone piles.", total))
 	return total
 end
 
