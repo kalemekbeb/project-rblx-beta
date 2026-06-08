@@ -25,8 +25,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared        = ReplicatedStorage:WaitForChild("Shared")
 local Config        = require(Shared:WaitForChild("Config"))
-local PlayerLoadout = require(script.Parent:WaitForChild("PlayerLoadout"))
-local ZoneMath      = require(script.Parent:WaitForChild("ZoneMath"))
+local PlayerLoadout    = require(script.Parent:WaitForChild("PlayerLoadout"))
+local ZoneMath         = require(script.Parent:WaitForChild("ZoneMath"))
+local ExtractionPortal = require(script.Parent:WaitForChild("ExtractionPortal"))
 
 -- Clients read math.huge radius (DarknessUpdated) / phaseType "cleared" (ZoneUpdated)
 -- as "zone gone — clear visuals".
@@ -176,6 +177,9 @@ function ZoneController.start(center: Vector3, exitPosition: Vector3)
 			local dps = phase.dps or 0
 
 			if phaseType == "final" then
+				-- The zone has fully collapsed: raise the extraction pillar at the
+				-- final-zone centre so players can escape with their loot.
+				ExtractionPortal.spawn(Vector3.new(curX, y, curZ))
 				-- Stationary forever (until stop()).
 				while myGen == generation do
 					broadcast(y, curX, curZ, curR, nil, nil, nil, "final", 0, phaseIndex)
@@ -223,6 +227,9 @@ function ZoneController.stop()
 	end
 	active = false
 	generation += 1
+
+	-- Remove the extraction pillar/portal if the run ended before/while it was up.
+	ExtractionPortal.despawn()
 
 	if ZoneUpdatedEvent then
 		ZoneUpdatedEvent:FireAllClients({

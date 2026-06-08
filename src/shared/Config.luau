@@ -65,6 +65,17 @@ Config.ZONE = {
 	},
 }
 
+Config.EXTRACTION = {
+	-- Final-zone escape. The pillar rises at the final-zone centre; walking through
+	-- the portal triggers this fade/text on the client, then a solo teleport to the
+	-- lobby. FADE_TIME + HOLD_TIME is how long the client animation runs before the
+	-- server fires the teleport (server reads this so the two stay in sync).
+	FADE_TIME = 1.0,  -- seconds: black overlay fades in
+	HOLD_TIME = 1.6,  -- seconds: "EXTRACTION SUCCESSFUL" holds before the teleport
+	TITLE_TEXT    = "EXTRACTION SUCCESSFUL",
+	SUBTITLE_TEXT = "transferring to safe-zone",
+}
+
 Config.MODULAR_DUNGEON = {
 	-- How the modular dungeon participates:
 	--   "runs"       — GameManager builds the modular dungeon each run and drives

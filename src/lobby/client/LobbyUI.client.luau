@@ -332,6 +332,16 @@ task.spawn(function()
 	end)
 end)
 
+-- General lobby notices (e.g. extraction coin overflow → "stored in your Stash").
+task.spawn(function()
+	local ev = Shared:WaitForChild("LobbyNotice", 60) :: RemoteEvent?
+	if not ev then return end
+	ev.OnClientEvent:Connect(function(text: string, kind: string?)
+		local color = (kind == "warn") and Color3.fromRGB(240, 200, 110) or Color3.new(1, 1, 1)
+		showBanner(tostring(text), color, 8)
+	end)
+end)
+
 -- ── Run results banner ───────────────────────────────────────────────────────
 -- Fired by ResultsHandler on the lobby server when a player arrives carrying
 -- TeleportData from a just-finished dungeon run.

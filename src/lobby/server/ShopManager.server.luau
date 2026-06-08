@@ -30,8 +30,8 @@ local ShopCatalog  = require(LobbyShared:WaitForChild("ShopCatalog"))
 local Shared       = ReplicatedStorage:WaitForChild("Shared")
 
 local SHOP_COUNTER_TAG = "ShopCounter"
-local STARTER_COINS    = 5000  -- TESTING: bumped from 100 for shop testing; revert to 100 before production
-local CHARACTER_COIN_CAP = 1000  -- carried-coin holding limit (excess lives in the Stash, cap 10,000)
+local STARTER_COINS    = 100   -- production default; keep BELOW the cap so withdraw from the stash has headroom
+local CHARACTER_COIN_CAP = 5000  -- carried-coin holding limit (excess lives in the Stash, cap 10,000)
 
 -- ── DataStore ────────────────────────────────────────────────────────────────
 -- Optional handle: GetDataStore throws in Studio without API services enabled,
@@ -112,6 +112,17 @@ GetShopState.Parent = ServerStorage
 local AwardCoins: BindableFunction = Instance.new("BindableFunction")
 AwardCoins.Name   = "AwardCoins"
 AwardCoins.Parent = ServerStorage
+
+-- Server-only BindableFunctions for the Stash's coin deposit/withdraw flow:
+--   GetCoinInfo(player) -> { coins, cap }   read the carried balance + carry cap
+--   SpendCoins(player, amount) -> boolean   deduct from carried coins (deposit)
+local GetCoinInfo: BindableFunction = Instance.new("BindableFunction")
+GetCoinInfo.Name   = "GetCoinInfo"
+GetCoinInfo.Parent = ServerStorage
+
+local SpendCoins: BindableFunction = Instance.new("BindableFunction")
+SpendCoins.Name   = "SpendCoins"
+SpendCoins.Parent = ServerStorage
 
 -- ── State helpers ────────────────────────────────────────────────────────────
 
@@ -255,6 +266,28 @@ AwardCoins.OnInvoke = function(player: any, amount: any): number?
 	s.coins = math.min(s.coins + math.floor(amount), CHARACTER_COIN_CAP)  -- enforce carry cap
 	broadcastState(player)
 	return s.coins
+end
+
+-- Read the player's carried coins + the carry cap (for the Stash transfer maths).
+GetCoinInfo.OnInvoke = function(player: any): { coins: number, cap: number }?
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then return nil end
+	if not player.Parent then return nil end
+	local s = getOrCreateState(player)
+	return { coins = s.coins, cap = CHARACTER_COIN_CAP }
+end
+
+-- Deduct `amount` carried coins (used when depositing wallet coins into the Stash).
+-- Returns true only if the player had enough; never drives coins below zero.
+SpendCoins.OnInvoke = function(player: any, amount: any): boolean
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then return false end
+	if not player.Parent then return false end
+	if type(amount) ~= "number" or amount <= 0 then return false end
+	local s = getOrCreateState(player)
+	local amt = math.floor(amount)
+	if s.coins < amt then return false end
+	s.coins -= amt
+	broadcastState(player)
+	return true
 end
 
 -- ── Shop-counter ProximityPrompts ────────────────────────────────────────────

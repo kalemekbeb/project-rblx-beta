@@ -121,12 +121,150 @@ local function broadcast(player: Player)
 	StashStateEv:FireClient(player, buildPayload(player))
 end
 
+-- ── Deposit (incoming run loot) ──────────────────────────────────────────────
+-- Add one item into the vault: top up matching stackables first, then drop the
+-- remainder into empty slots. Returns the amount that didn't fit (0 = all stored).
+local function addToStash(s: StashState, defId: string, count: number): number
+	local def = InventoryConfig.byId[defId]
+	if not def or count <= 0 then
+		return count
+	end
+	local remaining = count
+	local cap = (def.stackable and (def.maxStack or 99)) or 1
+
+	if def.stackable then
+		for i = 1, STASH_SLOTS do
+			if remaining <= 0 then break end
+			local cell = s.grid[i]
+			if cell and cell.defId == defId and cell.count < cap then
+				local moved = math.min(cap - cell.count, remaining)
+				cell.count += moved
+				remaining -= moved
+			end
+		end
+	end
+
+	for i = 1, STASH_SLOTS do
+		if remaining <= 0 then break end
+		if s.grid[i] == nil then
+			local moved = math.min(cap, remaining)
+			s.grid[i] = stack(defId, moved)
+			remaining -= moved
+		end
+	end
+	return remaining
+end
+
+-- Server-only BindableFunction: deposit a player's extracted run loot into their
+-- vault. `loot` = { items = { {defId, count}, ... }, coins = number? }. Items fill
+-- the grid; `coins` (the wallet OVERFLOW that didn't fit in carried coins) lands in
+-- the stash coin pool (capped). The bulk of the gold is credited to spendable
+-- carried coins separately by ExtractionIngest; only overflow comes here.
+local StashDeposit: BindableFunction = Instance.new("BindableFunction")
+StashDeposit.Name = "StashDeposit"
+StashDeposit.Parent = ServerStorage
+StashDeposit.OnInvoke = function(player: any, loot: any): boolean
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return false
+	end
+	if type(loot) ~= "table" then
+		return false
+	end
+	local s = getOrCreate(player)
+	if type(loot.coins) == "number" then
+		s.coins = math.min(COIN_CAP, s.coins + math.max(0, math.floor(loot.coins)))
+	end
+	if type(loot.items) == "table" then
+		for _, it in ipairs(loot.items) do
+			if type(it) == "table" and type(it.defId) == "string" then
+				local c = (type(it.count) == "number") and math.max(1, math.floor(it.count)) or 1
+				local leftover = addToStash(s, it.defId, c)
+				if leftover > 0 then
+					warn(string.format("[StashManager] vault full — dropped %d x %s for %s", leftover, it.defId, player.Name))
+				end
+			end
+		end
+	end
+	broadcast(player)
+	return true
+end
+
+-- ── Coin transfer (wallet ⇄ stash) ───────────────────────────────────────────
+-- The carried-coin wallet lives in ShopManager; the stash coin pool lives here.
+-- We bridge through ShopManager's server-only BindableFunctions.
+local function shopBindable(name: string): BindableFunction?
+	local f = ServerStorage:FindFirstChild(name)
+	if not f then
+		f = ServerStorage:WaitForChild(name, 5)
+	end
+	return (f and f:IsA("BindableFunction")) and f or nil
+end
+
+-- Returns { coins, cap } for the player's carried wallet, or nil if unavailable.
+local function walletInfo(player: Player): { coins: number, cap: number }?
+	local f = shopBindable("GetCoinInfo")
+	if f then
+		local ok, r = pcall(function() return f:Invoke(player) end)
+		if ok and type(r) == "table" and type(r.coins) == "number" then
+			return r
+		end
+	end
+	return nil
+end
+
+-- Move coins WALLET → STASH. `amount` nil/<=0 means "all that fits". Returns (ok, err).
+local function depositCoins(player: Player, s: StashState, amount: any): (boolean, string?)
+	local info = walletInfo(player)
+	if not info then return false, "Wallet unavailable" end
+	local req = (type(amount) == "number" and amount > 0) and math.floor(amount) or info.coins
+	local moveable = math.min(req, info.coins, COIN_CAP - s.coins)
+	if moveable <= 0 then
+		if s.coins >= COIN_CAP then return false, "Stash full" end
+		return false, "No coins to deposit"
+	end
+	local f = shopBindable("SpendCoins")
+	if not f then return false, "Wallet unavailable" end
+	local ok = false
+	pcall(function() ok = f:Invoke(player, moveable) == true end)
+	if not ok then return false, "Deposit failed" end
+	s.coins += moveable
+	return true
+end
+
+-- Move coins STASH → WALLET. `amount` nil/<=0 means "all that fits". Returns (ok, err).
+local function withdrawCoins(player: Player, s: StashState, amount: any): (boolean, string?)
+	local info = walletInfo(player)
+	if not info then return false, "Wallet unavailable" end
+	local space = info.cap - info.coins
+	local req = (type(amount) == "number" and amount > 0) and math.floor(amount) or s.coins
+	local moveable = math.min(req, s.coins, space)
+	if moveable <= 0 then
+		if space <= 0 then return false, "Wallet full" end
+		return false, "Stash empty"
+	end
+	local f = shopBindable("AwardCoins")
+	if not f then return false, "Wallet unavailable" end
+	local ok = false
+	pcall(function() ok = f:Invoke(player, moveable) ~= nil end)
+	if not ok then return false, "Withdraw failed" end
+	s.coins -= moveable
+	return true
+end
+
 -- ── Action dispatch ──────────────────────────────────────────────────────────
 StashAction.OnServerInvoke = function(player: Player, action: any): (boolean, string?)
 	if type(action) ~= "table" then return false, "Bad action" end
 	local s = getOrCreate(player)
 	if action.type == "move" then
 		local ok, err = doMove(s, action.from, action.to)
+		if ok then broadcast(player) end
+		return ok, err
+	elseif action.type == "depositCoins" then
+		local ok, err = depositCoins(player, s, action.amount)
+		if ok then broadcast(player) end
+		return ok, err
+	elseif action.type == "withdrawCoins" then
+		local ok, err = withdrawCoins(player, s, action.amount)
 		if ok then broadcast(player) end
 		return ok, err
 	end
@@ -158,8 +296,16 @@ for _, c in ipairs(CollectionService:GetTagged(STASH_COUNTER_TAG)) do
 end
 
 -- ── Lifecycle ────────────────────────────────────────────────────────────────
-Players.PlayerAdded:Connect(function(player) getOrCreate(player) end)
+-- Push the stash state on join (deferred so the client's listener has bound) so
+-- the persistent lobby coin HUD shows the stash balance without opening the vault.
+local function onJoin(player: Player)
+	getOrCreate(player)
+	task.defer(function()
+		broadcast(player)
+	end)
+end
+Players.PlayerAdded:Connect(onJoin)
 Players.PlayerRemoving:Connect(function(player) state[player] = nil end)
 for _, player in ipairs(Players:GetPlayers()) do
-	task.spawn(getOrCreate, player)
+	task.spawn(onJoin, player)
 end
