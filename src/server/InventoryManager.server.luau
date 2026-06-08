@@ -25,6 +25,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerStorage   = game:GetService("ServerStorage")
 local LobbyShared     = ReplicatedStorage:WaitForChild("LobbyShared")
 local InventoryConfig = require(LobbyShared:WaitForChild("InventoryConfig"))
+local InventoryGrid   = require(LobbyShared:WaitForChild("InventoryGrid"))
 local Shared          = ReplicatedStorage:WaitForChild("Shared")
 
 type ItemStack    = InventoryConfig.ItemStack
@@ -60,102 +61,16 @@ end
 
 -- ── Grid occupancy (multi-cell items) ────────────────────────────────────────
 local sizeOf = InventoryConfig.sizeOf
-local footprintCells = InventoryConfig.footprintCells
 
--- Map every covered cell -> the anchor that owns it (optionally ignoring anchors).
-local function occupancy(s: InvState, ignore: { [number]: boolean }?): { [number]: number }
-	local occ: { [number]: number } = {}
-	for anchor = 1, InventoryConfig.GRID_SLOTS do
-		local it = s.grid[anchor]
-		if it and (not ignore or not ignore[anchor]) then
-			local w, h = sizeOf(it.defId)
-			local cells = footprintCells(anchor, w, h)
-			if cells then
-				for _, c in cells do
-					occ[c] = anchor
-				end
-			end
-		end
-	end
-	return occ
-end
-
--- Can a w×h item anchor at `index`, treating `ignore` anchors as empty?
-local function gridFits(s: InvState, index: number, w: number, h: number, ignore: { [number]: boolean }?): boolean
-	local cells = footprintCells(index, w, h)
-	if not cells then
-		return false
-	end
-	local occ = occupancy(s, ignore)
-	for _, c in cells do
-		if occ[c] then
-			return false
-		end
-	end
-	return true
-end
-
--- First anchor (row by row) where a w×h item fits, or nil if the grid is full.
+-- Thin wrappers over the pure InventoryGrid module (InventoryConfig injected). The
+-- logic + its unit tests live in LobbyShared/InventoryGrid; these keep the existing
+-- call sites in this file unchanged.
 local function findGridSpace(s: InvState, w: number, h: number, ignore: { [number]: boolean }?): number?
-	for anchor = 1, InventoryConfig.GRID_SLOTS do
-		if gridFits(s, anchor, w, h, ignore) then
-			return anchor
-		end
-	end
-	return nil
+	return InventoryGrid.findGridSpace(InventoryConfig, s, w, h, ignore)
 end
 
--- Add `count` of an item into the grid: merge stackables, then place each unit
--- where its footprint fits (preferring `targetIndex`). Returns the amount added
--- (less than count if there's no room).
 local function addItemToGrid(s: InvState, defId: string, count: number, targetIndex: number?): number
-	local def = InventoryConfig.byId[defId]
-	if not def or count <= 0 then
-		return 0
-	end
-	local w, h = sizeOf(defId)
-	local cap = (def.stackable and (def.maxStack or 99)) or 1
-	local added = 0
-
-	-- Stackables: merge into the dropped-on cell, then any existing partial stacks.
-	if def.stackable then
-		if targetIndex then
-			local cell = s.grid[targetIndex]
-			if cell and cell.defId == defId and cell.count < cap then
-				local moved = math.min(cap - cell.count, count - added)
-				cell.count += moved
-				added += moved
-			end
-		end
-		for i = 1, InventoryConfig.GRID_SLOTS do
-			if added >= count then
-				break
-			end
-			local cell = s.grid[i]
-			if cell and cell.defId == defId and cell.count < cap then
-				local moved = math.min(cap - cell.count, count - added)
-				cell.count += moved
-				added += moved
-			end
-		end
-	end
-
-	-- Place the remainder. Prefer the dropped-on cell, then scan for free space.
-	if added < count and targetIndex and gridFits(s, targetIndex, w, h, nil) then
-		local moved = math.min(cap, count - added)
-		s.grid[targetIndex] = stack(defId, moved)
-		added += moved
-	end
-	while added < count do
-		local anchor = findGridSpace(s, w, h, nil)
-		if not anchor then
-			break
-		end
-		local moved = math.min(cap, count - added)
-		s.grid[anchor] = stack(defId, moved)
-		added += moved
-	end
-	return added
+	return InventoryGrid.addItemToGrid(InventoryConfig, s, defId, count, targetIndex)
 end
 
 -- Build the demo starting loadout (mirrors the reference image roughly).
@@ -221,181 +136,15 @@ local function validRef(s: InvState, ref: any): boolean
 	return false
 end
 
+-- Cell access + move/swap/merge: thin wrappers over the pure InventoryGrid module
+-- (logic + unit tests live there; InventoryConfig is injected).
 local function getCell(s: InvState, ref: Ref): ItemStack?
-	if ref.zone == "grid"  then return s.grid[ref.index] end
-	if ref.zone == "quick" then return s.quick[ref.index] end
-	if ref.zone == "equip" then return s.equip[ref.index] end
-	return nil
+	return InventoryGrid.getCell(s, ref)
 end
 
-local function setCell(s: InvState, ref: Ref, value: ItemStack?)
-	if ref.zone == "grid"  then s.grid[ref.index]  = value
-	elseif ref.zone == "quick" then s.quick[ref.index] = value
-	elseif ref.zone == "equip" then s.equip[ref.index] = value end
-end
-
--- Can `item` legally occupy the cell addressed by `ref`?
-local function canPlace(item: ItemStack, ref: Ref): boolean
-	if ref.zone == "grid" then
-		return true                                   -- grid accepts anything
-	elseif ref.zone == "equip" then
-		return InventoryConfig.fitsSlot(item, ref.index) -- type-locked
-	elseif ref.zone == "quick" then
-		return InventoryConfig.categoryOf(item) == "Consumable"
-	end
-	return false
-end
-
--- ── Mutations ────────────────────────────────────────────────────────────────
-
--- Move/swap the item at `from` to `to`. Handles: empty-target move, occupied-
--- target swap (validating both directions), and same-item stack merge. Returns
--- (ok, err).
--- Merge `src` (at `from`) into `dst` if they're the same stackable item.
--- Returns (handled, ok): handled = same-item case, ok = some was merged.
-local function tryStackMerge(s: InvState, from: Ref, src: ItemStack, dst: ItemStack): (boolean, boolean)
-	if dst.defId ~= src.defId then return false, false end
-	local def = InventoryConfig.byId[src.defId]
-	if not (def and def.stackable) then return false, false end
-	local maxStack = def.maxStack or math.huge
-	local space = maxStack - dst.count
-	if space <= 0 then return true, false end
-	local moved = math.min(space, src.count)
-	dst.count += moved
-	src.count -= moved
-	if src.count <= 0 then setCell(s, from, nil) end
-	return true, true
-end
-
--- Move `src` (at `from`) onto grid anchor `toIndex`: place into free space, merge
--- a matching stackable, or swap with a single overlapping item. Multi-cell aware.
-local function moveToGrid(s: InvState, from: Ref, src: ItemStack, toIndex: number): (boolean, string?)
-	local w, h = sizeOf(src.defId)
-	local cells = footprintCells(toIndex, w, h)
-	if not cells then return false, "Off grid" end
-
-	local fromGrid = from.zone == "grid"
-	local ignore: { [number]: boolean } = {}
-	if fromGrid then ignore[from.index] = true end
-
-	-- Distinct other items overlapping the destination footprint.
-	local occ = occupancy(s, ignore)
-	local overlapSet: { [number]: boolean } = {}
-	for _, c in cells do
-		local a = occ[c]
-		if a then overlapSet[a] = true end
-	end
-	local overlaps: { number } = {}
-	for a in overlapSet do table.insert(overlaps, a) end
-
-	if #overlaps == 0 then
-		setCell(s, from, nil)
-		s.grid[toIndex] = src
-		return true
-	end
-	if #overlaps > 1 then
-		return false, "Doesn't fit"
-	end
-
-	local otherAnchor = overlaps[1]
-	local other = s.grid[otherAnchor]
-	if not other then return false, "Doesn't fit" end
-
-	local handled, ok = tryStackMerge(s, from, src, other)
-	if handled then
-		if ok then return true end
-		return false, "Stack full"
-	end
-
-	if fromGrid then
-		-- Grid ↔ grid swap: vacate both, then confirm both fit without overlapping.
-		local ow, oh = sizeOf(other.defId)
-		local savedFrom = s.grid[from.index]
-		s.grid[from.index] = nil
-		s.grid[otherAnchor] = nil
-		local srcCells = footprintCells(toIndex, w, h)
-		local otherCells = footprintCells(from.index, ow, oh)
-		local fits = (srcCells ~= nil) and (otherCells ~= nil)
-		if fits then
-			local occ2 = occupancy(s, nil)
-			local used: { [number]: boolean } = {}
-			for _, c in (srcCells :: { number }) do
-				if occ2[c] then fits = false end
-				used[c] = true
-			end
-			if fits then
-				for _, c in (otherCells :: { number }) do
-					if occ2[c] or used[c] then fits = false end
-				end
-			end
-		end
-		if fits then
-			s.grid[toIndex] = src
-			s.grid[from.index] = other
-			return true
-		end
-		s.grid[from.index] = savedFrom
-		s.grid[otherAnchor] = other
-		return false, "Doesn't fit"
-	else
-		-- Single slot → grid swap: the displaced item must fit the slot.
-		if not canPlace(other, from) then return false, "Can't swap" end
-		setCell(s, from, nil)
-		s.grid[otherAnchor] = nil
-		s.grid[toIndex] = src
-		setCell(s, from, other)
-		return true
-	end
-end
-
--- Move `src` (at `from`) into single slot `to` (equip / quick).
-local function moveToSlot(s: InvState, from: Ref, src: ItemStack, to: Ref): (boolean, string?)
-	if not canPlace(src, to) then return false, "Item doesn't fit there" end
-	local dst = getCell(s, to)
-	if not dst then
-		setCell(s, from, nil)
-		setCell(s, to, src)
-		return true
-	end
-	local handled, ok = tryStackMerge(s, from, src, dst)
-	if handled then
-		if ok then return true end
-		return false, "Stack full"
-	end
-
-	if from.zone == "grid" then
-		-- Displaced slot item drops back into the grid (using its own footprint).
-		local dw, dh = sizeOf(dst.defId)
-		local anchor: number? = nil
-		if gridFits(s, from.index, dw, dh, { [from.index] = true }) then
-			anchor = from.index
-		else
-			anchor = findGridSpace(s, dw, dh, { [from.index] = true })
-		end
-		if not anchor then return false, "No room to swap" end
-		setCell(s, from, nil)
-		setCell(s, to, src)
-		s.grid[anchor] = dst
-		return true
-	else
-		if not canPlace(dst, from) then return false, "Can't swap into source" end
-		setCell(s, from, dst)
-		setCell(s, to, src)
-		return true
-	end
-end
-
--- Move/swap the item at `from` to `to`.
+-- Move/swap the item at `from` to `to`. Returns (ok, err).
 local function doMove(s: InvState, from: Ref, to: Ref): (boolean, string?)
-	if from.zone == to.zone and from.index == to.index then
-		return false, "Same slot"
-	end
-	local src = getCell(s, from)
-	if not src then return false, "Nothing to move" end
-	if to.zone == "grid" then
-		return moveToGrid(s, from, src, to.index)
-	end
-	return moveToSlot(s, from, src, to)
+	return InventoryGrid.doMove(InventoryConfig, s, from, to)
 end
 
 -- Right-click toggle: grid item -> matching equip/quick slot; equipped/quick item
@@ -597,6 +346,34 @@ InventoryAddGold.OnInvoke = function(player: any, amount: any): number
 	s.gold += math.max(0, math.floor(amount))
 	sync(player)
 	return s.gold
+end
+
+-- Snapshot a player's entire carried haul (grid + equipped + quick + gold) as a
+-- flat, JSON-safe table, used by the ExtractionPortal to pack loot into
+-- TeleportData on extraction. Returns { gold, items = { {defId, count}, ... } }.
+local InventorySnapshot: BindableFunction = Instance.new("BindableFunction")
+InventorySnapshot.Name = "InventorySnapshot"
+InventorySnapshot.Parent = ServerStorage
+InventorySnapshot.OnInvoke = function(player: any): { gold: number, items: { { defId: string, count: number } } }
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return { gold = 0, items = {} }
+	end
+	local s = state[player]
+	if not s then
+		return { gold = 0, items = {} }
+	end
+	local items: { { defId: string, count: number } } = {}
+	local function collect(stackTable: { [any]: ItemStack? })
+		for _, it in pairs(stackTable) do
+			if it then
+				table.insert(items, { defId = it.defId, count = it.count })
+			end
+		end
+	end
+	collect(s.grid)
+	collect(s.equip)
+	collect(s.quick)
+	return { gold = s.gold or 0, items = items }
 end
 
 -- ── Action dispatch ──────────────────────────────────────────────────────────

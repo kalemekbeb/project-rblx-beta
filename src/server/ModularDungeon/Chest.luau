@@ -45,8 +45,8 @@ function Chest.spawn(parent: Instance, cf: CFrame, tierName: string, tierData: a
 	band.CanCollide = false
 	model.PrimaryPart = base
 
-	-- Register the loot; the service owns the contents from here.
-	local key = ChestService.register(model, tierName, loot)
+	-- Register the loot; the service owns the contents (and the lock gate) from here.
+	local key = ChestService.register(model, tierName, loot, tierData.locked)
 
 	local unlocked = not tierData.locked
 	local lidOpened = false
@@ -64,6 +64,7 @@ function Chest.spawn(parent: Instance, cf: CFrame, tierName: string, tierData: a
 		-- First interaction on a locked chest just picks the lock.
 		if not unlocked then
 			unlocked = true
+			ChestService.unlock(key) -- lift the server-side lock gate too
 			prompt.ActionText = "Open"
 			prompt.HoldDuration = 0
 			return

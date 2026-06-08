@@ -479,6 +479,120 @@ check("2-wide off the right edge is nil", IC.footprintCells(10, 2, 1) == nil)
 check("4-tall off the bottom edge is nil", IC.footprintCells(21, 1, 4) == nil)
 
 ----------------------------------------------------------------------
+section("InventoryGrid — move / swap / merge")
+----------------------------------------------------------------------
+local IG = harness.loadPath("src/lobby/shared/InventoryGrid.luau")
+local function emptyState()
+	return { grid = {}, equip = {}, quick = {} }
+end
+local st = IG.stack
+local gridRef = function(i) return { zone = "grid", index = i } end
+
+-- Plain move into an empty grid cell.
+do
+	local s = emptyState()
+	s.grid[1] = st("silver_ring")
+	local ok = IG.doMove(IC, s, gridRef(1), gridRef(5))
+	check("move to empty grid cell", ok == true and s.grid[5] ~= nil and s.grid[5].defId == "silver_ring" and s.grid[1] == nil)
+end
+
+-- Guard cases: same slot, empty source, off-grid footprint.
+do
+	local s = emptyState()
+	s.grid[1] = st("silver_ring")
+	local ok1, err1 = IG.doMove(IC, s, gridRef(1), gridRef(1))
+	check("same slot rejected", ok1 == false and err1 == "Same slot")
+	local ok2, err2 = IG.doMove(IC, s, gridRef(20), gridRef(5))
+	check("empty source rejected", ok2 == false and err2 == "Nothing to move")
+	s.grid[1] = nil
+	s.grid[2] = st("greatsword") -- 1x4
+	local ok3, err3 = IG.doMove(IC, s, gridRef(2), gridRef(21)) -- anchor row 2 + h4 overflows
+	check("off-grid footprint rejected", ok3 == false and err3 == "Off grid")
+end
+
+-- Grid↔grid swap of two 1x1 items that both fit.
+do
+	local s = emptyState()
+	s.grid[1] = st("silver_ring")
+	s.grid[5] = st("ruby_ring")
+	local ok = IG.doMove(IC, s, gridRef(1), gridRef(5))
+	check("1x1 swap succeeds", ok == true and s.grid[5].defId == "silver_ring" and s.grid[1].defId == "ruby_ring")
+end
+
+-- Stack merge of like stackables; partial-then-full behaviour.
+do
+	local s = emptyState()
+	s.grid[1] = st("throwing_knife", 10)
+	s.grid[2] = st("throwing_knife", 5)
+	local ok = IG.doMove(IC, s, gridRef(1), gridRef(2))
+	check("stack merge combines counts", ok == true and s.grid[2].count == 15 and s.grid[1] == nil)
+
+	local s2 = emptyState()
+	s2.grid[1] = st("health_potion", 5)
+	s2.grid[2] = st("health_potion", 99) -- full (maxStack 99)
+	local ok2, err2 = IG.doMove(IC, s2, gridRef(1), gridRef(2))
+	check("merge into full stack rejected", ok2 == false and err2 == "Stack full" and s2.grid[1].count == 5 and s2.grid[2].count == 99)
+end
+
+-- Grid → equip: valid category, and a type mismatch.
+do
+	local s = emptyState()
+	s.grid[1] = st("iron_sword")
+	local ok = IG.doMove(IC, s, gridRef(1), { zone = "equip", index = "Weapon1" })
+	check("equip valid weapon", ok == true and s.equip.Weapon1.defId == "iron_sword" and s.grid[1] == nil)
+
+	local s2 = emptyState()
+	s2.grid[1] = st("silver_ring")
+	local ok2, err2 = IG.doMove(IC, s2, gridRef(1), { zone = "equip", index = "Helmet" })
+	check("equip type mismatch rejected", ok2 == false and err2 == "Item doesn't fit there")
+end
+
+-- Equip → grid: a multi-cell weapon drops back into the grid.
+do
+	local s = emptyState()
+	s.equip.Weapon1 = st("iron_sword") -- 1x3
+	local ok = IG.doMove(IC, s, { zone = "equip", index = "Weapon1" }, gridRef(1))
+	check("unequip into grid", ok == true and s.grid[1].defId == "iron_sword" and s.equip.Weapon1 == nil)
+end
+
+-- Swap where the displaced item won't fit back (off-grid) → original state restored.
+do
+	local s = emptyState()
+	s.grid[1] = st("knight_helm")     -- 2x2 occupies 1,2,11,12
+	s.grid[10] = st("silver_ring")    -- top-right corner
+	local ok, err = IG.doMove(IC, s, gridRef(10), gridRef(1)) -- helm would land at col9 → off-grid
+	check("unfittable swap rejected", ok == false and err == "Doesn't fit")
+	check("unfittable swap restores state", s.grid[1].defId == "knight_helm" and s.grid[10].defId == "silver_ring")
+end
+
+-- A footprint overlapping two distinct items can't be placed.
+do
+	local s = emptyState()
+	s.grid[1] = st("knight_helm")  -- 2x2
+	s.grid[5] = st("silver_ring")
+	s.grid[6] = st("ruby_ring")
+	local ok, err = IG.doMove(IC, s, gridRef(1), gridRef(5)) -- 2x2 at 5 covers 5,6,15,16 (two items)
+	check("placement over two items rejected", ok == false and err == "Doesn't fit" and s.grid[1].defId == "knight_helm")
+end
+
+-- addItemToGrid: place, merge-then-overflow, and a full grid.
+do
+	local s = emptyState()
+	local added = IG.addItemToGrid(IC, s, "health_potion", 10)
+	check("addItemToGrid places a fresh stack", added == 10 and s.grid[1] ~= nil and s.grid[1].count == 10)
+
+	local s2 = emptyState()
+	s2.grid[1] = st("health_potion", 95)
+	local added2 = IG.addItemToGrid(IC, s2, "health_potion", 10) -- 4 tops cell 1, 6 spill to a new cell
+	check("addItemToGrid merges then spills", added2 == 10 and s2.grid[1].count == 99)
+
+	local s3 = emptyState()
+	for i = 1, IC.GRID_SLOTS do s3.grid[i] = st("silver_ring") end -- grid full of 1x1s
+	local added3 = IG.addItemToGrid(IC, s3, "silver_ring", 1)
+	check("addItemToGrid returns 0 when full", added3 == 0)
+end
+
+----------------------------------------------------------------------
 section("ZoneMath — battle-royale zone geometry")
 ----------------------------------------------------------------------
 local ZoneMath = harness.loadPath("src/server/Modules/ZoneMath.luau")

@@ -18,7 +18,10 @@ local ServerStorage = game:GetService("ServerStorage")
 
 local ChestService = {}
 
-local OPEN_RANGE = 16 -- studs; you must be near the chest to open / take
+-- Studs; you must be near the chest to open / take. Matches the client's chest
+-- auto-close distance (InventoryUI.client.luau) so the menu and the server's take
+-- range agree — no "menu open but takes silently fail" dead zone.
+local OPEN_RANGE = 22
 
 type ChestItem = { defId: string, count: number }
 type Entry = {
@@ -27,6 +30,7 @@ type Entry = {
 	items: { ChestItem },
 	coins: number,
 	viewers: { [Player]: boolean },
+	unlocked: boolean, -- server-authoritative lock gate (lockpicked via unlock())
 }
 
 local registry: { [string]: Entry } = {}
@@ -119,8 +123,10 @@ end
 -- ── Public API ───────────────────────────────────────────────────────────────
 
 -- Register a chest's pre-rolled loot. Coins (ids ending "_coins") are summed for
--- auto-collection; everything else becomes a takeable item. Returns the chest key.
-function ChestService.register(model: Model, tier: string, loot: { { id: string, quantity: number } }): string
+-- auto-collection; everything else becomes a takeable item. `locked` chests stay
+-- sealed server-side until unlock() is called (the lock isn't trusted to the
+-- client prompt). Returns the chest key.
+function ChestService.register(model: Model, tier: string, loot: { { id: string, quantity: number } }, locked: boolean?): string
 	nextKey += 1
 	local key = "chest_" .. nextKey
 	local items: { ChestItem } = {}
@@ -132,7 +138,7 @@ function ChestService.register(model: Model, tier: string, loot: { { id: string,
 			table.insert(items, { defId = d.id, count = d.quantity })
 		end
 	end
-	registry[key] = { model = model, tier = tier, items = items, coins = coins, viewers = {} }
+	registry[key] = { model = model, tier = tier, items = items, coins = coins, viewers = {}, unlocked = not locked }
 	model:SetAttribute("ChestKey", key)
 	model.Destroying:Connect(function()
 		registry[key] = nil
@@ -140,11 +146,23 @@ function ChestService.register(model: Model, tier: string, loot: { { id: string,
 	return key
 end
 
+-- Mark a chest as unlocked (called server-side once the lockpick completes). After
+-- this the chest can be opened and looted. No-op for an unknown key.
+function ChestService.unlock(key: string)
+	local entry = registry[key]
+	if entry then
+		entry.unlocked = true
+	end
+end
+
 -- Open a chest for a player: collect its coins once, then show the menu.
 function ChestService.open(player: Player, key: string)
 	local entry = registry[key]
 	if not entry or not entry.model.Parent then
 		return
+	end
+	if not entry.unlocked then
+		return -- still locked; must be lockpicked first
 	end
 	if not near(player, entry.model) then
 		return
@@ -172,6 +190,12 @@ ChestAction.OnServerInvoke = function(player: Player, action: any)
 	if action.type == "close" then
 		entry.viewers[player] = nil
 		return true
+	end
+
+	-- Locked chests can't be looted by a crafted ChestAction (keys are guessable);
+	-- the lock is enforced here, not just in the client prompt.
+	if not entry.unlocked then
+		return false
 	end
 
 	if not near(player, entry.model) then

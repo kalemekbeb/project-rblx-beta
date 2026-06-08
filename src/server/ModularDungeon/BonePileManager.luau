@@ -352,6 +352,18 @@ local function runBrain(entry: Entry)
 	end
 end
 
+-- Count piles that currently count against the concurrency cap (woken or in the
+-- middle of waking / returning). Shared by the sweep gate and the chain-wake gate.
+local function countActive(): number
+	local active = 0
+	for _, entry in entries do
+		if entry.state == "awake" or entry.state == "waking" or entry.state == "returning" then
+			active += 1
+		end
+	end
+	return active
+end
+
 -- Begin waking a dormant pile: telegraph, optional chain-wake, then assemble.
 -- params: entry (Entry)
 -- returns: nothing
@@ -363,15 +375,20 @@ local function wake(entry: Entry)
 		BonePile.playTelegraph(pile)
 	end
 
-	-- Optional chain-wake: rouse nearby dormant piles at the same time.
+	-- Optional chain-wake: rouse nearby dormant piles at the same time. Respect the
+	-- global cap so a large ChainWakeRadius can't blow past MAX_ACTIVE_SKELETONS
+	-- (each wake() flips a pile to "waking", which countActive() counts immediately).
 	if def.ChainWakeRadius > 0 then
 		for _, other in entries do
+			if countActive() >= Config.MAX_ACTIVE_SKELETONS then
+				break
+			end
 			if other ~= entry
 				and not other.dropped
 				and other.state == "dormant"
 				and (other.origin - entry.origin).Magnitude <= def.ChainWakeRadius
 			then
-				task.spawn(wake, other)
+				wake(other)
 			end
 		end
 	end
@@ -421,13 +438,9 @@ local function sweep()
 
 	local now = os.clock()
 
-	-- Count live skeletons for the concurrency cap.
-	local active = 0
-	for _, entry in entries do
-		if entry.state == "awake" or entry.state == "waking" or entry.state == "returning" then
-			active += 1
-		end
-	end
+	-- Count live skeletons for the concurrency cap (incremented locally below as we
+	-- wake more piles in this same pass).
+	local active = countActive()
 
 	for _, entry in entries do
 		if entry.state == "down" then
