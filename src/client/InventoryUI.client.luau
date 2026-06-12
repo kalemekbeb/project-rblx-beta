@@ -485,8 +485,14 @@ local function showTooltipFor(defId: string)
 	local w, h = sizeOf(defId)
 	add(def.name, COL.text, 16)
 	add(def.category .. "   " .. w .. "x" .. h, COL.textDim, 12)
+	if def.damage and def.damage > 0 then
+		add("Damage  " .. tostring(def.damage), Color3.fromRGB(225, 130, 110), 13)
+	end
 	if def.armorRating and def.armorRating > 0 then
 		add("Armor Rating  +" .. tostring(def.armorRating), COL.gold, 13)
+	end
+	if def.description then
+		add(def.description, COL.textDim, 12)
 	end
 	if def.attributeMods then
 		for a, v in def.attributeMods do
@@ -636,6 +642,95 @@ RunService.RenderStepped:Connect(function()
 	end
 end)
 
+-- ── Charge-up throwing (knives/axes on LMB, torch on RMB) ────────────────────
+-- Hold to charge, release to throw: the server scales speed AND gravity
+-- compensation with the charge, so a full charge flies fast and straight.
+local GameConfig = require(Shared:WaitForChild("Config"))
+local CHARGE_TIME = GameConfig.CONSUMABLES.CHARGE_TIME
+local THROWABLE: { [string]: boolean } = { throwing_knife = true, francisca_axe = true }
+
+local chargeGui = Instance.new("ScreenGui") -- own gui: the inventory gui is disabled when closed
+chargeGui.Name = "ChargeBar"
+chargeGui.ResetOnSpawn = false
+chargeGui.DisplayOrder = 30
+chargeGui.Parent = player:WaitForChild("PlayerGui")
+
+local chargeBack = Instance.new("Frame")
+chargeBack.AnchorPoint = Vector2.new(0.5, 1)
+chargeBack.Position = UDim2.new(0.5, 0, 1, -110)
+chargeBack.Size = UDim2.fromOffset(180, 10)
+chargeBack.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+chargeBack.BorderSizePixel = 0
+chargeBack.Visible = false
+chargeBack.Parent = chargeGui
+Instance.new("UICorner", chargeBack).CornerRadius = UDim.new(0, 4)
+do
+	local s = Instance.new("UIStroke")
+	s.Thickness = 1; s.Color = COL.slotBorder; s.Transparency = 0.3; s.Parent = chargeBack
+end
+local chargeFill = Instance.new("Frame")
+chargeFill.Size = UDim2.fromScale(0, 1)
+chargeFill.BackgroundColor3 = Color3.fromRGB(225, 200, 120)
+chargeFill.BorderSizePixel = 0
+chargeFill.Parent = chargeBack
+Instance.new("UICorner", chargeFill).CornerRadius = UDim.new(0, 4)
+
+local charging: { bank: string, button: number, t0: number, tool: Tool?, baseGrip: CFrame? }? = nil
+
+-- The item def in the active slot of `bank` (what 3/4 currently has drawn).
+local function activeQuickDef(bank: string): any
+	if not payload then
+		return nil
+	end
+	local idx = if bank == "B" then payload.activeB else payload.activeA
+	local st = payload.quick[idx]
+	return st and InventoryConfig.byId[st.defId] or nil
+end
+
+local function beginCharge(bank: string, button: number)
+	local char = player.Character
+	local tool = char and char:FindFirstChild("HeldItem")
+	local isTool = tool and tool:IsA("Tool")
+	charging = {
+		bank = bank,
+		button = button,
+		t0 = os.clock(),
+		tool = if isTool then tool :: Tool else nil,
+		baseGrip = if isTool then (tool :: Tool).Grip else nil,
+	}
+	chargeFill.Size = UDim2.fromScale(0, 1)
+	chargeBack.Visible = true
+end
+
+local function releaseCharge(send: boolean)
+	local cs = charging
+	charging = nil
+	chargeBack.Visible = false
+	if not cs then
+		return
+	end
+	if cs.tool and cs.tool.Parent and cs.baseGrip then
+		cs.tool.Grip = cs.baseGrip :: CFrame -- undo the local wind-up tilt
+	end
+	if send then
+		local c = math.clamp((os.clock() - cs.t0) / CHARGE_TIME, 0, 1)
+		invoke({ type = "useActive", bank = cs.bank, charge = c })
+	end
+end
+
+RunService.RenderStepped:Connect(function()
+	if charging then
+		local c = math.clamp((os.clock() - charging.t0) / CHARGE_TIME, 0, 1)
+		chargeFill.Size = UDim2.fromScale(c, 1)
+		-- Local-only wind-up: pull the held item up and back as the charge grows.
+		if charging.tool and charging.tool.Parent and charging.baseGrip then
+			charging.tool.Grip = (charging.baseGrip :: CFrame)
+				* CFrame.Angles(math.rad(-40 * c), 0, 0)
+				* CFrame.new(0, 0, 0.3 * c)
+		end
+	end
+end)
+
 -- ── Input ────────────────────────────────────────────────────────────────────
 local K = InventoryConfig.KEYS
 
@@ -647,7 +742,10 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		-- walk-away). This keeps it from fighting the stat panel's TAB toggle and
 		-- leaves the normal TAB menu completely unchanged.
 		if chestMode then return end
-		if not UserInputService:GetFocusedTextBox() then setOpen(not isOpen) end
+		if not UserInputService:GetFocusedTextBox() then
+			releaseCharge(false) -- opening the bag cancels a wind-up
+			setOpen(not isOpen)
+		end
 		return
 	end
 
@@ -678,21 +776,45 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	elseif kc == K.Holster then
 		-- X: put away whatever is in hand (weapon or consumable).
 		holdingConsumable = false
+		releaseCharge(false)
 		invoke({ type = "holster" })
 	elseif input.UserInputType == Enum.UserInputType.MouseButton1 and not isOpen and holdingConsumable then
-		invoke({ type = "useActive", bank = lastBank })
+		-- LMB routes by what's drawn: throwables wind up a charge, the torch
+		-- bashes, everything else uses immediately.
+		local def = activeQuickDef(lastBank)
+		if def and THROWABLE[def.id] then
+			beginCharge(lastBank, 1)
+		elseif def and def.id == "torch" then
+			invoke({ type = "torchMelee" })
+		elseif def then
+			invoke({ type = "useActive", bank = lastBank })
+		end
+	elseif input.UserInputType == Enum.UserInputType.MouseButton2 and not isOpen and holdingConsumable then
+		-- RMB: torch throw (same charge-up as the knives).
+		local def = activeQuickDef(lastBank)
+		if def and def.id == "torch" then
+			beginCharge(lastBank, 2)
+		end
 	end
 end)
 
 UserInputService.InputEnded:Connect(function(input: InputObject)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 then
 		endDrag()
+		if charging and charging.button == 1 then
+			releaseCharge(true)
+		end
+	elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+		if charging and charging.button == 2 then
+			releaseCharge(true)
+		end
 	end
 end)
 
 -- Releasing the mouse outside the window doesn't fire InputEnded, so cancel any
--- in-progress drag on focus loss — the item snaps back to its slot.
+-- in-progress drag or wind-up on focus loss — nothing fires accidentally.
 UserInputService.WindowFocusReleased:Connect(function()
+	releaseCharge(false)
 	if drag.active then
 		drag.active = false
 		ghost.Visible = false

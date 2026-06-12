@@ -1,17 +1,21 @@
 --!strict
 -- ConsumableEffects.luau (ModuleScript)
 -- SERVER-side effects for quick-slot consumables and throwables. InventoryManager
--- calls ConsumableEffects.use(player, defId) when the player uses their active
--- quick item; the stack is only consumed when this returns true, so "no effect"
--- situations (full health, unknown item) never waste a charge.
+-- calls ConsumableEffects.use(player, defId, charge) when the player uses their
+-- active quick item; the stack is only consumed when this returns true, so "no
+-- effect" situations (full health, busy, unknown item) never waste a charge.
 --
--- Effects (values in Config.CONSUMABLES; throwable damage from ItemData):
---   bandage / potion_of_healing / surgical_kit — heals
---   potion_of_protection  — temporary incoming-damage reduction (DamageShieldMult
---                           attribute, honoured by PlayerLoadout.applyDamage)
---   potion_of_invisibility — temporary body transparency
---   torch                  — temporary carried light
---   throwing_knife / francisca_axe — straight-line projectile, wiki base damage
+-- Effects (values in Config.CONSUMABLES; damage from ItemData wiki stats):
+--   bandage / surgical_kit — wrap animation (orbiting bandage, green sparkles,
+--                            floating + signs), then heal (15 / full)
+--   potion_of_healing      — drink animation, then 20 HP over 20s (wiki)
+--   potion_of_protection   — drink, then a 10 HP physical damage shield for 24s
+--                            (ShieldHP attribute, consumed by PlayerLoadout)
+--   potion_of_invisibility — drink, then invisible for 11s (wiki)
+--   throwing_knife / francisca_axe / torch — charge-up throw: hold to charge,
+--                            release to fly. Charge scales speed AND gravity
+--                            compensation, so a full charge flies straight.
+--   ConsumableEffects.torchMelee(player) — non-consuming bash with a held torch.
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
@@ -25,6 +29,13 @@ local PlayerLoadout = require(script.Parent:WaitForChild("PlayerLoadout"))
 local CFG = Config.CONSUMABLES
 
 local ConsumableEffects = {}
+
+-- One use-sequence (drink/wrap) at a time per player.
+local busy: { [Player]: boolean } = {}
+-- Heal-over-time generation token: re-drinking restarts the HoT.
+local hotToken: { [Player]: number } = {}
+-- Torch melee cooldown stamps.
+local meleeAt: { [Player]: number } = {}
 
 -- The player's live humanoid + root part, or nil when dead/missing.
 local function living(player: Player): (Humanoid?, Model?, BasePart?)
@@ -40,8 +51,127 @@ local function living(player: Player): (Humanoid?, Model?, BasePart?)
 	return hum, char, (hrp and hrp:IsA("BasePart")) and hrp or nil
 end
 
+-- The held consumable Tool (built by SwordGiver), if currently equipped.
+local function heldTool(char: Model): Tool?
+	local t = char:FindFirstChild("HeldItem")
+	return (t and t:IsA("Tool")) and t or nil
+end
+
+-- ── Use animations (procedural, server-side) ──────────────────────────────────
+
+-- Tip the held item up toward the face over `duration` (drinking), stepped so it
+-- replicates without per-frame churn. Restores the grip after.
+local function drinkAnimation(player: Player, duration: number)
+	local _, char = living(player)
+	local tool = char and heldTool(char :: Model)
+	local original = tool and tool.Grip
+	local steps = 6
+	for i = 1, steps do
+		if tool and tool.Parent and original then
+			tool.Grip = (original :: CFrame) * CFrame.Angles(math.rad(-15 * i), 0, 0) * CFrame.new(0, 0.05 * i, 0)
+		end
+		task.wait(duration / steps)
+	end
+	if tool and tool.Parent and original then
+		tool.Grip = original :: CFrame
+	end
+end
+
+-- Bandage wrap: a strip orbits the torso while green sparkles + floating "+"
+-- signs play, for `duration` seconds.
+local function wrapAnimation(player: Player, duration: number)
+	local _, char, hrp = living(player)
+	if not char or not hrp then
+		task.wait(duration)
+		return
+	end
+	local torso = (char :: Model):FindFirstChild("Torso") :: BasePart? or hrp
+
+	-- Green healing sparkles on the torso.
+	local att = Instance.new("Attachment")
+	att.Name = "HealFx"
+	att.Parent = torso
+	local sparkle = Instance.new("ParticleEmitter")
+	sparkle.Color = ColorSequence.new(Color3.fromRGB(110, 230, 120))
+	sparkle.Lifetime = NumberRange.new(0.5, 0.9)
+	sparkle.Rate = 22
+	sparkle.Speed = NumberRange.new(1, 2.5)
+	sparkle.SpreadAngle = Vector2.new(70, 70)
+	sparkle.Size = NumberSequence.new(0.22)
+	sparkle.Transparency = NumberSequence.new(0.25)
+	sparkle.LightEmission = 0.6
+	sparkle.Parent = att
+
+	-- The orbiting bandage strip.
+	local strip = Instance.new("Part")
+	strip.Name = "BandageWrap"
+	strip.Size = Vector3.new(0.22, 0.22, 1.5)
+	strip.Color = Color3.fromRGB(235, 230, 215)
+	strip.Material = Enum.Material.Fabric
+	strip.Anchored = true
+	strip.CanCollide = false
+	strip.CastShadow = false
+	strip.Parent = char
+
+	-- Floating "+" signs, spawned a few times across the wrap.
+	local function plusSign()
+		local p = Instance.new("Part")
+		p.Size = Vector3.new(0.2, 0.2, 0.2)
+		p.Transparency = 1
+		p.Anchored = true
+		p.CanCollide = false
+		p.CFrame = CFrame.new(torso.Position + Vector3.new(math.random(-10, 10) / 10, 0.5, math.random(-10, 10) / 10))
+		p.Parent = char
+		local bb = Instance.new("BillboardGui")
+		bb.Size = UDim2.fromOffset(40, 40)
+		bb.AlwaysOnTop = true
+		bb.Parent = p
+		local txt = Instance.new("TextLabel")
+		txt.BackgroundTransparency = 1
+		txt.Size = UDim2.fromScale(1, 1)
+		txt.Font = Enum.Font.GothamBold
+		txt.TextScaled = true
+		txt.Text = "+"
+		txt.TextColor3 = Color3.fromRGB(110, 230, 120)
+		txt.Parent = bb
+		task.spawn(function()
+			for _ = 1, 8 do
+				if not p.Parent then return end
+				p.CFrame += Vector3.new(0, 0.25, 0)
+				txt.TextTransparency += 0.12
+				task.wait(0.1)
+			end
+			p:Destroy()
+		end)
+		Debris:AddItem(p, 1.2)
+	end
+
+	-- Orbit loop: circles the torso, drifting up and down like a wrapping motion.
+	local t0 = os.clock()
+	local nextPlus = 0
+	while os.clock() - t0 < duration do
+		local elapsed = os.clock() - t0
+		if torso.Parent then
+			local angle = elapsed * 9
+			strip.CFrame = CFrame.new(torso.Position)
+				* CFrame.Angles(0, angle, 0)
+				* CFrame.new(0, math.sin(elapsed * 5) * 0.55, -1.15)
+		end
+		if elapsed >= nextPlus then
+			nextPlus += duration / 3
+			plusSign()
+		end
+		task.wait(0.05)
+	end
+	strip:Destroy()
+	att:Destroy()
+end
+
 -- ── Heals ─────────────────────────────────────────────────────────────────────
-local function healFlat(amount: number): (Player) -> (boolean, string?)
+
+-- Bandage / surgical kit: wrap animation, then heal (flat amount, or full when
+-- `amount` is nil).
+local function makeWrapHeal(amount: number?, duration: number): (Player) -> (boolean, string?)
 	return function(player: Player): (boolean, string?)
 		local hum = living(player)
 		if not hum then
@@ -50,51 +180,91 @@ local function healFlat(amount: number): (Player) -> (boolean, string?)
 		if hum.Health >= hum.MaxHealth then
 			return false, "Health is full"
 		end
-		hum.Health = math.min(hum.MaxHealth, hum.Health + amount)
+		if busy[player] then
+			return false, "Busy"
+		end
+		busy[player] = true
+		wrapAnimation(player, duration)
+		busy[player] = nil
+		local hum2 = living(player)
+		if not hum2 then
+			return false, "No character"
+		end
+		hum2.Health = if amount then math.min(hum2.MaxHealth, hum2.Health + amount) else hum2.MaxHealth
 		return true
 	end
 end
 
-local function healFull(player: Player): (boolean, string?)
-	local hum = living(player)
-	if not hum then
-		return false, "No character"
+-- Drink, then run `effect`. Shared guard/sequence for all potions.
+local function makeDrink(effect: (Player) -> ()): (Player) -> (boolean, string?)
+	return function(player: Player): (boolean, string?)
+		local hum = living(player)
+		if not hum then
+			return false, "No character"
+		end
+		if busy[player] then
+			return false, "Busy"
+		end
+		busy[player] = true
+		drinkAnimation(player, CFG.DRINK_TIME)
+		busy[player] = nil
+		if not living(player) then
+			return false, "No character"
+		end
+		effect(player)
+		return true
 	end
-	if hum.Health >= hum.MaxHealth then
-		return false, "Health is full"
-	end
-	hum.Health = hum.MaxHealth
-	return true
 end
 
--- ── Potion of Protection ──────────────────────────────────────────────────────
--- Sets a DamageShieldMult attribute on the character; PlayerLoadout.applyDamage
--- multiplies incoming damage by it while present. Token guards stacked uses.
-local function protection(player: Player): (boolean, string?)
-	local _, char = living(player)
-	if not char then
-		return false, "No character"
-	end
-	local token = (char:GetAttribute("ShieldToken") or 0) :: number + 1
-	char:SetAttribute("ShieldToken", token)
-	char:SetAttribute("DamageShieldMult", CFG.PROTECTION_MULT)
-	task.delay(CFG.PROTECTION_DURATION, function()
-		if char.Parent and char:GetAttribute("ShieldToken") == token then
-			char:SetAttribute("DamageShieldMult", nil)
+-- Potion of Healing: 20 HP over 20s (wiki). Re-drinking restarts the effect.
+local function healOverTime(player: Player)
+	local token = (hotToken[player] or 0) + 1
+	hotToken[player] = token
+	task.spawn(function()
+		local ticks = CFG.HEALING_POTION_DURATION
+		local perTick = CFG.HEALING_POTION_TOTAL / ticks
+		for _ = 1, ticks do
+			task.wait(1)
+			if hotToken[player] ~= token or not player.Parent then
+				return
+			end
+			local hum = living(player)
+			if not hum then
+				return
+			end
+			hum.Health = math.min(hum.MaxHealth, hum.Health + perTick)
 		end
 	end)
-	return true
 end
 
--- ── Potion of Invisibility ────────────────────────────────────────────────────
-local function invisibility(player: Player): (boolean, string?)
+-- Potion of Protection: a flat 10 HP physical shield for 24s (wiki). Stored as a
+-- ShieldHP attribute; PlayerLoadout.applyDamage drains it before armour DR.
+local function protection(player: Player)
 	local _, char = living(player)
 	if not char then
-		return false, "No character"
+		return
 	end
-	local token = (char:GetAttribute("InvisToken") or 0) :: number + 1
-	char:SetAttribute("InvisToken", token)
-	for _, d in char:GetDescendants() do
+	local token = ((char :: Model):GetAttribute("ShieldToken") or 0) :: number + 1
+	;(char :: Model):SetAttribute("ShieldToken", token)
+	;(char :: Model):SetAttribute("ShieldHP", CFG.PROTECTION_SHIELD_HP)
+	task.delay(CFG.PROTECTION_DURATION, function()
+		if (char :: Model).Parent and (char :: Model):GetAttribute("ShieldToken") == token then
+			(char :: Model):SetAttribute("ShieldHP", nil)
+		end
+	end)
+end
+
+-- Potion of Invisibility: 11s of transparency (wiki duration; the wiki's
+-- break-on-action rule is not simulated yet).
+local function invisibility(player: Player)
+	local _, char = living(player)
+	if not char then
+		return
+	end
+	local c = char :: Model
+	local token = (c:GetAttribute("InvisToken") or 0) :: number + 1
+	c:SetAttribute("InvisToken", token)
+	for _, d in c:GetDescendants() do
 		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
 			d.Transparency = CFG.INVIS_TRANSPARENCY
 		elseif d:IsA("Decal") then
@@ -102,65 +272,79 @@ local function invisibility(player: Player): (boolean, string?)
 		end
 	end
 	task.delay(CFG.INVIS_DURATION, function()
-		if not char.Parent or char:GetAttribute("InvisToken") ~= token then
+		if not c.Parent or c:GetAttribute("InvisToken") ~= token then
 			return
 		end
-		for _, d in char:GetDescendants() do
+		for _, d in c:GetDescendants() do
 			if (d:IsA("BasePart") and d.Name ~= "HumanoidRootPart") or d:IsA("Decal") then
 				(d :: BasePart).Transparency = 0
 			end
 		end
 	end)
-	return true
 end
 
--- ── Torch ─────────────────────────────────────────────────────────────────────
-local function torchLight(player: Player): (boolean, string?)
-	local _, char, hrp = living(player)
-	if not char or not hrp then
-		return false, "No character"
-	end
-	local old = hrp:FindFirstChild("TorchLight")
-	if old then
-		old:Destroy() -- re-lighting refreshes the duration
-	end
-	local att = Instance.new("Attachment")
-	att.Name = "TorchLight"
-	att.Position = Vector3.new(0, 2, 0)
-	local light = Instance.new("PointLight")
-	light.Color = Color3.fromRGB(255, 170, 80)
-	light.Brightness = CFG.TORCH_BRIGHTNESS
-	light.Range = CFG.TORCH_RANGE
-	light.Shadows = false
-	light.Parent = att
-	att.Parent = hrp
-	Debris:AddItem(att, CFG.TORCH_DURATION)
-	return true
-end
-
--- ── Throwables ────────────────────────────────────────────────────────────────
--- Straight-line projectile from the character; damage = the item's wiki
--- physicalBaseDamage. Players take armour-routed damage; monsters take it raw.
-local function makeThrow(defId: string): (Player) -> (boolean, string?)
-	return function(player: Player): (boolean, string?)
+-- ── Charge-up throwables ──────────────────────────────────────────────────────
+-- charge 0..1 (hold time / CHARGE_TIME, clamped by the server): speed lerps
+-- MIN→MAX and an anti-gravity force scales with charge, so a full charge flies
+-- fast and dead straight while a quick flick lobs in an arc.
+local function makeThrow(defId: string): (Player, number?) -> (boolean, string?)
+	return function(player: Player, charge: number?): (boolean, string?)
 		local _, char, hrp = living(player)
 		if not char or not hrp then
 			return false, "No character"
 		end
+		if busy[player] then
+			return false, "Busy"
+		end
+		local c = math.clamp(tonumber(charge) or 0, 0, 1)
 		local def = ItemData.getItem(defId)
 		local damage = (def and def.weapon and def.weapon.physicalBaseDamage) or 10
+		local isTorch = defId == "torch"
 
 		local look = hrp.CFrame.LookVector
 		local blade = Instance.new("Part")
 		blade.Name = "Thrown_" .. defId
-		blade.Size = Vector3.new(0.2, 0.2, 1.2)
+		blade.Size = if isTorch then Vector3.new(0.25, 0.25, 1.5) else Vector3.new(0.2, 0.2, 1.2)
 		blade.CFrame = CFrame.lookAlong(hrp.Position + look * 2.5 + Vector3.new(0, 0.5, 0), look)
-		blade.Color = Color3.fromRGB(175, 180, 190)
-		blade.Material = Enum.Material.Metal
+		blade.Color = if isTorch then Color3.fromRGB(120, 85, 55) else Color3.fromRGB(175, 180, 190)
+		blade.Material = if isTorch then Enum.Material.Wood else Enum.Material.Metal
 		blade.CanCollide = false
-		blade.Massless = true
 		blade.Parent = workspace
-		blade.AssemblyLinearVelocity = look * CFG.THROW_SPEED
+		blade.AssemblyLinearVelocity = look * (CFG.THROW_SPEED_MIN + (CFG.THROW_SPEED_MAX - CFG.THROW_SPEED_MIN) * c)
+
+		-- A thrown torch keeps burning: flame ball + light travel with it.
+		if isTorch then
+			local flame = Instance.new("Part")
+			flame.Name = "Flame"
+			flame.Shape = Enum.PartType.Ball
+			flame.Size = Vector3.new(0.45, 0.45, 0.45)
+			flame.Color = Color3.fromRGB(255, 150, 50)
+			flame.Material = Enum.Material.Neon
+			flame.CanCollide = false
+			flame.Massless = true
+			flame.CFrame = blade.CFrame * CFrame.new(0, 0, -0.75)
+			flame.Parent = blade
+			local weldF = Instance.new("WeldConstraint")
+			weldF.Part0 = blade
+			weldF.Part1 = flame
+			weldF.Parent = blade
+			local light = Instance.new("PointLight")
+			light.Color = Color3.fromRGB(255, 170, 80)
+			light.Brightness = CFG.TORCH_BRIGHTNESS
+			light.Range = CFG.TORCH_RANGE * 0.75
+			light.Shadows = false
+			light.Parent = flame
+		end
+
+		-- Gravity compensation scales with charge: full charge = straight line.
+		local mass = blade.AssemblyMass
+		local att = Instance.new("Attachment")
+		att.Parent = blade
+		local force = Instance.new("VectorForce")
+		force.Attachment0 = att
+		force.RelativeTo = Enum.ActuatorRelativeTo.World
+		force.Force = Vector3.new(0, workspace.Gravity * mass * c, 0)
+		force.Parent = blade
 
 		local hitOnce = false
 		blade.Touched:Connect(function(hit: BasePart)
@@ -181,36 +365,105 @@ local function makeThrow(defId: string): (Player) -> (boolean, string?)
 				end
 				blade:Destroy()
 			elseif hit.CanCollide then
-				hitOnce = true -- stuck in a wall
+				hitOnce = true -- stuck in a wall (a torch keeps glowing a moment)
 				blade.Anchored = true
-				Debris:AddItem(blade, 1.5)
+				Debris:AddItem(blade, if isTorch then 5 else 1.5)
 			end
 		end)
-		Debris:AddItem(blade, CFG.THROW_LIFETIME)
+		Debris:AddItem(blade, CFG.THROW_LIFETIME + (if isTorch then 5 else 0))
 		return true
 	end
 end
 
+-- ── Torch melee (LMB bash; does NOT consume the torch) ───────────────────────
+function ConsumableEffects.torchMelee(player: Player): (boolean, string?)
+	local _, char, hrp = living(player)
+	if not char or not hrp then
+		return false, "No character"
+	end
+	if busy[player] then
+		return false, "Busy"
+	end
+	local now = os.clock()
+	if now - (meleeAt[player] or 0) < CFG.TORCH_MELEE_COOLDOWN then
+		return false, "Too soon"
+	end
+	meleeAt[player] = now
+
+	-- Quick swing on the held tool for feedback.
+	task.spawn(function()
+		local tool = heldTool(char :: Model)
+		local original = tool and tool.Grip
+		if tool and original then
+			tool.Grip = (original :: CFrame) * CFrame.Angles(math.rad(-55), 0, 0)
+			task.wait(0.12)
+			if tool.Parent then
+				tool.Grip = original :: CFrame
+			end
+		end
+	end)
+
+	local def = ItemData.getItem("torch")
+	local damage = (def and def.weapon and def.weapon.physicalBaseDamage) or 9
+
+	-- Box sweep in front of the character.
+	local look = hrp.CFrame.LookVector
+	local center = CFrame.lookAlong(hrp.Position + look * (CFG.TORCH_MELEE_RANGE / 2), look)
+	local parts = workspace:GetPartBoundsInBox(center, Vector3.new(4.5, 4.5, CFG.TORCH_MELEE_RANGE))
+	local hitHumanoids: { [Humanoid]: boolean } = {}
+	for _, p in parts do
+		local model = p:FindFirstAncestorOfClass("Model")
+		if model and model ~= char then
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 and not hitHumanoids[hum] then
+				hitHumanoids[hum] = true
+				if Players:GetPlayerFromCharacter(model) then
+					PlayerLoadout.applyDamage(hum, damage)
+				else
+					hum:TakeDamage(damage)
+				end
+			end
+		end
+	end
+	return true
+end
+
 -- ── Dispatch ──────────────────────────────────────────────────────────────────
-local EFFECTS: { [string]: (Player) -> (boolean, string?) } = {
-	bandage = healFlat(CFG.BANDAGE_HEAL),
-	potion_of_healing = healFlat(CFG.HEALING_POTION_HEAL),
-	surgical_kit = healFull,
-	potion_of_protection = protection,
-	potion_of_invisibility = invisibility,
-	torch = torchLight,
+local EFFECTS: { [string]: (Player, number?) -> (boolean, string?) } = {
+	bandage = function(player, _charge)
+		return makeWrapHeal(CFG.BANDAGE_HEAL, CFG.BANDAGE_TIME)(player)
+	end,
+	surgical_kit = function(player, _charge)
+		return makeWrapHeal(nil, CFG.BANDAGE_TIME * 1.6)(player)
+	end,
+	potion_of_healing = function(player, _charge)
+		return makeDrink(healOverTime)(player)
+	end,
+	potion_of_protection = function(player, _charge)
+		return makeDrink(protection)(player)
+	end,
+	potion_of_invisibility = function(player, _charge)
+		return makeDrink(invisibility)(player)
+	end,
 	throwing_knife = makeThrow("throwing_knife"),
 	francisca_axe = makeThrow("francisca_axe"),
+	torch = makeThrow("torch"), -- RMB charge-throw; LMB melee is torchMelee()
 }
 
 -- Apply the effect for `defId`. Returns (ok, err); the caller only consumes the
 -- stack when ok is true, so unusable items never burn a charge.
-function ConsumableEffects.use(player: Player, defId: string): (boolean, string?)
+function ConsumableEffects.use(player: Player, defId: string, charge: number?): (boolean, string?)
 	local fx = EFFECTS[defId]
 	if not fx then
 		return false, "Can't use that"
 	end
-	return fx(player)
+	return fx(player, charge)
 end
+
+Players.PlayerRemoving:Connect(function(player)
+	busy[player] = nil
+	hotToken[player] = nil
+	meleeAt[player] = nil
+end)
 
 return ConsumableEffects

@@ -77,21 +77,29 @@ Config.EXTRACTION = {
 }
 
 Config.CONSUMABLES = {
-	-- Quick-slot consumable effects (server: ConsumableEffects). Heal values for
-	-- bandage/surgical kit come from the wiki item text; the rest are gameplay
-	-- TUNING constants (the wiki describes over-time/contextual effects we
-	-- flatten for this game).
-	BANDAGE_HEAL = 15,         -- wiki: "Provides 15 recoverable base healing"
-	HEALING_POTION_HEAL = 25,  -- tuning (wiki effect is heal-over-time)
-	PROTECTION_MULT = 0.5,     -- tuning: incoming damage × this while active
-	PROTECTION_DURATION = 12,  -- seconds
-	INVIS_DURATION = 10,       -- seconds
-	INVIS_TRANSPARENCY = 0.85, -- body part transparency while invisible
-	TORCH_DURATION = 60,       -- seconds of carried light per torch
+	-- Quick-slot consumable effects (server: ConsumableEffects). Effect values
+	-- come from the wiki item text; animation timings and throw physics are
+	-- gameplay TUNING constants.
+	BANDAGE_HEAL = 15,             -- wiki: "Provides 15 recoverable base healing"
+	BANDAGE_TIME = 1.5,            -- tuning: wrap animation length (wiki interacts 4s)
+	HEALING_POTION_TOTAL = 20,     -- wiki: "Heals 20 health points over 20 seconds"
+	HEALING_POTION_DURATION = 20,
+	PROTECTION_SHIELD_HP = 10,     -- wiki: shield blocks 10 physical damage
+	PROTECTION_DURATION = 24,      -- wiki: for 24 seconds
+	INVIS_DURATION = 11,           -- wiki: invisible for 11 seconds
+	INVIS_TRANSPARENCY = 0.85,     -- body part transparency while invisible
+	DRINK_TIME = 1.2,              -- tuning: drinking animation length (wiki 3s)
+	-- Torch: passive light while HELD; LMB melee bash; RMB charge-throw.
 	TORCH_BRIGHTNESS = 1.4,
 	TORCH_RANGE = 26,
-	THROW_SPEED = 90,          -- studs/sec for thrown knives/axes
-	THROW_LIFETIME = 3,        -- seconds before a missed throw despawns
+	TORCH_MELEE_COOLDOWN = 0.7,    -- seconds between bashes
+	TORCH_MELEE_RANGE = 7,         -- studs of bash reach in front
+	-- Charge-up throwing (knives / axes / torch): hold to charge, release to
+	-- throw. Full charge = faster AND straighter (gravity fully compensated).
+	CHARGE_TIME = 1.0,             -- seconds of hold for a full charge
+	THROW_SPEED_MIN = 40,          -- studs/sec at zero charge
+	THROW_SPEED_MAX = 110,         -- studs/sec at full charge
+	THROW_LIFETIME = 3,            -- seconds before a missed throw despawns
 }
 
 Config.MODULAR_DUNGEON = {

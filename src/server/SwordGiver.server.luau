@@ -17,6 +17,7 @@ local ServerStorage     = game:GetService("ServerStorage")
 
 local ShopCatalog = require(ReplicatedStorage:WaitForChild("LobbyShared"):WaitForChild("ShopCatalog"))
 local ItemData    = require(ReplicatedStorage:WaitForChild("ItemData"))
+local GameConfig  = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 -- Part-based item models (same archetypes as ground loot) for held consumables.
 local ItemModels  = require(script.Parent:WaitForChild("ModularDungeon"):WaitForChild("ItemModels"))
 
@@ -218,6 +219,20 @@ local function buildHeldItem(def: any): Tool
 		end
 	end
 	model.Parent = tool
+
+	-- A held torch LIGHTS the area around you for as long as it's drawn (the
+	-- model's flame part hosts the light, so it travels with the hand).
+	if def.id == "torch" then
+		local flame = model:FindFirstChild("Flame", true)
+		if flame and flame:IsA("BasePart") then
+			local light = Instance.new("PointLight")
+			light.Color = Color3.fromRGB(255, 170, 80)
+			light.Brightness = GameConfig.CONSUMABLES.TORCH_BRIGHTNESS
+			light.Range = GameConfig.CONSUMABLES.TORCH_RANGE
+			light.Shadows = false
+			light.Parent = flame
+		end
+	end
 	return tool
 end
 

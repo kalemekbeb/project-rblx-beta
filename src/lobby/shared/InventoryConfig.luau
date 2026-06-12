@@ -96,6 +96,8 @@ export type ItemDef = {
 	stackable : boolean,
 	maxStack  : number?,       -- nil = not stackable
 	imageId   : string?,       -- optional rbxassetid:// (preferred over icon when set)
+	description : string?,     -- wiki effect/flavour text (tooltip)
+	damage    : number?,       -- wiki physical base damage (weapons/throwables/torch)
 	-- Inventory footprint, in grid cells (width × height). Default 1×1 when nil.
 	w : number?,
 	h : number?,
@@ -248,6 +250,8 @@ do
 				stackable = stackable,
 				maxStack = if stackable then def.stackSize else nil,
 				imageId = def.icon, -- resolved "rbxassetid://<imageId>" from ItemData
+				description = def.description,
+				damage = def.weapon and def.weapon.physicalBaseDamage or nil,
 				w = w,
 				h = h,
 				armorRating = def.armorRating,

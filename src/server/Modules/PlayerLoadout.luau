@@ -121,21 +121,26 @@ end
 function PlayerLoadout.applyDamage(victim: Humanoid, baseDamage: number)
 	if baseDamage <= 0 then return end
 	local mult = 1.0
+	local damage = baseDamage
 	local char = victim.Parent
 	if char then
+		-- Potion of Protection (ConsumableEffects): a flat shield pool absorbs
+		-- damage BEFORE armour reduction (wiki: blocked damage is unaffected by
+		-- Damage Reduction). Set as a character attribute so every damage source
+		-- routed through here honours it.
+		local shield = (char :: Instance):GetAttribute("ShieldHP")
+		if typeof(shield) == "number" and shield > 0 then
+			local absorbed = math.min(shield, damage)
+			damage -= absorbed
+			;(char :: Instance):SetAttribute("ShieldHP", if shield - absorbed > 0 then shield - absorbed else nil)
+			if damage <= 0 then return end
+		end
 		local player = Players:GetPlayerFromCharacter(char :: Instance)
 		if player then
 			mult = PlayerLoadout.getArmourStats(player).damageMultiplier
 		end
-		-- Potion of Protection (ConsumableEffects): temporary incoming-damage
-		-- reduction, set as a character attribute so every damage source routed
-		-- through here honours it.
-		local shield = (char :: Instance):GetAttribute("DamageShieldMult")
-		if typeof(shield) == "number" then
-			mult *= shield
-		end
 	end
-	victim:TakeDamage(math.max(0, baseDamage * mult))
+	victim:TakeDamage(math.max(0, damage * mult))
 end
 
 -- Add the armour's maxHealthBonus to the character's Humanoid and refill HP so

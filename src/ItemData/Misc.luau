@@ -72,4 +72,16 @@ local Misc: Types.ItemTable = {
 	["candy_corn"] = misc("candy_corn", "Candy Corn", "Treasure", "Currency", "Item_Icon_CandyCorn", 10, 10, nil),
 }
 
+-- The torch doubles as an improvised weapon (wiki: 9 physical base damage, Mace
+-- type) — melee bashes and thrown-torch damage read this block.
+do
+	local torchDef: any = Misc["torch"]
+	torchDef.weapon = {
+		physicalBaseDamage = 9,
+		weaponType = "Mace",
+		slotType = "Utility",
+		handType = "Two Handed",
+	}
+end
+
 return Misc

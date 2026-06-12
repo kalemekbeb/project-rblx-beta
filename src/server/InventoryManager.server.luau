@@ -215,7 +215,7 @@ end
 -- The effect (heal / throw / light / buff) is applied by ConsumableEffects; the
 -- stack is only consumed when the effect actually fired, so a full-health heal
 -- or an unusable item never wastes a charge.
-local function doUseActive(player: Player, s: InvState, bank: string): (boolean, string?)
+local function doUseActive(player: Player, s: InvState, bank: string, charge: number?): (boolean, string?)
 	local activeIdx: number
 	if bank == "A" then
 		activeIdx = s.activeA
@@ -226,12 +226,17 @@ local function doUseActive(player: Player, s: InvState, bank: string): (boolean,
 	end
 	local item = s.quick[activeIdx]
 	if not item then return false, "Empty slot" end
-	local ok, err = ConsumableEffects.use(player, item.defId)
+	local ok, err = ConsumableEffects.use(player, item.defId, charge)
 	if not ok then
 		return false, err
 	end
-	item.count -= 1
-	if item.count <= 0 then s.quick[activeIdx] = nil end
+	-- NOTE: effects may yield (drink/wrap animations); re-read the slot in case
+	-- the inventory changed mid-sequence, and only then consume.
+	local after = s.quick[activeIdx]
+	if after and after.defId == item.defId then
+		after.count -= 1
+		if after.count <= 0 then s.quick[activeIdx] = nil end
+	end
 	return true
 end
 
@@ -440,7 +445,20 @@ InventoryAction.OnServerInvoke = function(player: Player, action: any): (boolean
 			ok, err = doCycleBank(s, action.bank)
 		end
 	elseif action.type == "useActive" then
-		ok, err = doUseActive(player, s, action.bank)
+		local charge = if type(action.charge) == "number" then math.clamp(action.charge, 0, 1) else nil
+		ok, err = doUseActive(player, s, action.bank, charge)
+	elseif action.type == "torchMelee" then
+		-- LMB bash with a held torch: damage only, never consumes. Valid only
+		-- while the torch is actually drawn from a quick bank.
+		if s.heldMode ~= "bank" then
+			return false, "No torch drawn"
+		end
+		local idx = if s.heldBank == "B" then s.activeB else s.activeA
+		local held = s.quick[idx]
+		if not held or held.defId ~= "torch" then
+			return false, "No torch drawn"
+		end
+		return ConsumableEffects.torchMelee(player)
 	elseif action.type == "setWeapon" then
 		-- Select which weapon is "held" (only its stats apply). Also switches
 		-- back to weapon mode when a consumable was drawn.
