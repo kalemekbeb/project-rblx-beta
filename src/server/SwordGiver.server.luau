@@ -1,21 +1,24 @@
 --!strict
 -- SwordGiver.server.luau
--- Builds a sword Tool and gives it to every player on each spawn.
--- Visual: Sword.fbx mesh (rbxassetid://85189930607665) on an invisible Handle.
--- Three invisible HitSegment parts are welded along the blade and tagged for SwordHitbox raycasts.
--- The sword is re-given on CharacterAdded so respawns always start armed.
+-- Builds the held weapon Tool, driven by the INVENTORY weapon slots: keys 1/2
+-- select slot Weapon1/Weapon2 and the Tool mirrors whatever item sits there
+-- (empty slot = bare hands). InventoryManager fires the server-only WeaponSync
+-- BindableEvent (player, defId | nil) whenever the active slot's content may
+-- have changed; this script builds/equips/removes the Tool to match.
 --
--- Per-player weapon stats (damage multiplier, reach multiplier, cooldown
--- multiplier, handle tint) come from PlayerLoadout. We bake the multipliers
--- onto the Tool itself as attributes so SwordHitbox can read them without a
--- second module lookup per swing.
+-- Visual: Sword.fbx mesh on an invisible Handle, three HitSegment parts welded
+-- along the blade for SwordHitbox raycasts. Damage scales off the item's wiki
+-- physicalBaseDamage (ItemData); style/reach/cooldown are tuning by weapon class.
 
 local CollectionService = game:GetService("CollectionService")
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage     = game:GetService("ServerStorage")
 
-local PlayerLoadout = require(script.Parent:WaitForChild("Modules"):WaitForChild("PlayerLoadout"))
-local ShopCatalog   = require(ReplicatedStorage:WaitForChild("LobbyShared"):WaitForChild("ShopCatalog"))
+local ShopCatalog = require(ReplicatedStorage:WaitForChild("LobbyShared"):WaitForChild("ShopCatalog"))
+local ItemData    = require(ReplicatedStorage:WaitForChild("ItemData"))
+-- Part-based item models (same archetypes as ground loot) for held consumables.
+local ItemModels  = require(script.Parent:WaitForChild("ModularDungeon"):WaitForChild("ItemModels"))
 
 type WeaponStats = ShopCatalog.WeaponStats
 
@@ -147,57 +150,168 @@ local function createSword(stats: WeaponStats): Tool
 	return tool
 end
 
-local function giveSword(player: Player)
-	-- Brief wait so the character model is fully loaded before we access Backpack.
-	task.wait(0.1)
-	if not player or not player.Parent then
+-- ── Inventory → WeaponStats mapping ──────────────────────────────────────────
+-- Damage anchors to the Arming Sword (wiki 27 = 1.0x, i.e. today's baseline);
+-- every weapon scales wiki-proportionally from there. Style/reach/cooldown are
+-- TUNING by weapon class: daggers jab fast/short, two-handers swing heavy/slow.
+local WEAPON_DAMAGE_BASELINE = 27
+
+local function statsForItem(def: any): WeaponStats
+	local w = (def.weapon or {}) :: any
+	local raw = w.physicalBaseDamage or w.gearMagicalDamage or 0
+	local twoH = w.handType == "Two Handed"
+	local sub = def.subtype
+	local style, reach, cooldown = "swing", 1.0, 1.0
+	if sub == "Dagger" or sub == "Throwable" then
+		style, reach, cooldown = "jab", 0.85, 0.8
+	elseif twoH then
+		style, reach, cooldown = "greatsword", 1.3, 1.5
+	end
+	local stats = {
+		damage = math.max(raw / WEAPON_DAMAGE_BASELINE, 0),
+		reach = reach,
+		cooldown = cooldown,
+		color = Color3.fromRGB(170, 175, 185),
+		attackStyle = style,
+	} :: any
+	if style == "greatsword" then
+		stats.comboWindow = 2.0
+		stats.attack2Damage = 1.5
+	end
+	return stats :: WeaponStats
+end
+
+-- ── Held consumable tool ─────────────────────────────────────────────────────
+-- A combat-inert Tool (name "HeldItem" — SwordClient/SwordHitbox only react to
+-- "Sword") showing the item's Part-based model in the hand. Mouse1 use is driven
+-- by InventoryUI's useActive flow, not Tool.Activated.
+local function buildHeldItem(def: any): Tool
+	local tool = Instance.new("Tool")
+	tool.Name = "HeldItem"
+	tool.RequiresHandle = true
+	tool.CanBeDropped = false
+	tool.ToolTip = def.displayName
+	tool.GripPos = Vector3.new(0, -0.2, 0)
+
+	local handle = Instance.new("Part")
+	handle.Name = "Handle"
+	handle.Size = Vector3.new(0.4, 0.4, 0.4)
+	handle.Transparency = 1
+	handle.CanCollide = false
+	handle.Massless = true
+	handle.CFrame = CFrame.new()
+	handle.Parent = tool
+
+	-- Weld the item model around the handle (parts must be unanchored in a Tool).
+	local model = ItemModels.build(def)
+	model:ScaleTo(0.8)
+	model:PivotTo(CFrame.new(0, 0.35, 0))
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = false
+			d.Massless = true
+			d.CanCollide = false
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = handle
+			weld.Part1 = d
+			weld.Parent = handle
+		end
+	end
+	model.Parent = tool
+	return tool
+end
+
+-- ── Equip / remove driven by HeldItemSync ────────────────────────────────────
+-- key = "<kind>:<defId>" of what's currently given ("" = bare hands).
+local heldKey: { [Player]: string } = {}
+
+local function removeTools(player: Player)
+	for _, container in { player:FindFirstChild("Backpack") :: Instance?, player.Character :: Instance? } do
+		if container then
+			for _, child in container:GetChildren() do
+				if child:IsA("Tool") and (child.Name == "Sword" or child.Name == "HeldItem") then
+					child:Destroy()
+				end
+			end
+		end
+	end
+end
+
+local function equipFromInventory(player: Player, kind: string?, defId: string?)
+	if not player.Parent then
 		return
 	end
-	local stats = PlayerLoadout.getWeaponStats(player)
-	local sword = createSword(stats)
-
-	local leftGrip: Weld? = nil
-	sword.Equipped:Connect(function()
+	local key = (kind or "") .. ":" .. (defId or "")
+	if heldKey[player] == key then
+		-- Same held item as before: only rebuild when the tool went missing
+		-- (e.g. a fresh character) — otherwise this sync is a no-op.
 		local char = player.Character
-		if not char then return end
-		local handle  = sword:FindFirstChild("Handle") :: BasePart?
-		local leftArm = char:FindFirstChild("Left Arm") :: BasePart?
-		if not handle or not leftArm then return end
-		local weld = Instance.new("Weld")
-		weld.Name   = "LeftGrip"
-		weld.Part0  = handle   -- handle is the anchor (already positioned by RightGrip)
-		weld.Part1  = leftArm  -- left arm is pulled to follow
-		weld.C0 = CFrame.new(0, 0, 0.3)
-		weld.C1 = CFrame.new(0, -1, 0) * CFrame.Angles(0, 0, math.rad(-30))
-		weld.Parent = handle
-		leftGrip = weld
-	end)
-	sword.Unequipped:Connect(function()
-		if leftGrip then
-			leftGrip:Destroy()
-			leftGrip = nil
+		local backpack = player:FindFirstChild("Backpack")
+		local existing = (char and (char:FindFirstChild("Sword") or char:FindFirstChild("HeldItem")))
+			or (backpack and (backpack:FindFirstChild("Sword") or backpack:FindFirstChild("HeldItem")))
+		if existing or not kind then
+			return
 		end
-	end)
+	end
+	heldKey[player] = key
+	removeTools(player)
+	if not kind or not defId then
+		return -- bare hands (empty slot or holstered)
+	end
+	local def = ItemData.getItem(defId)
+	if not def then
+		return
+	end
 
-	sword.Parent = player.Backpack
+	local tool: Tool
+	if kind == "weapon" then
+		tool = createSword(statsForItem(def))
+		tool.ToolTip = def.displayName
+
+		local leftGrip: Weld? = nil
+		tool.Equipped:Connect(function()
+			local char = player.Character
+			if not char then return end
+			local handle  = tool:FindFirstChild("Handle") :: BasePart?
+			local leftArm = char:FindFirstChild("Left Arm") :: BasePart?
+			if not handle or not leftArm then return end
+			local weld = Instance.new("Weld")
+			weld.Name   = "LeftGrip"
+			weld.Part0  = handle   -- handle is the anchor (already positioned by RightGrip)
+			weld.Part1  = leftArm  -- left arm is pulled to follow
+			weld.C0 = CFrame.new(0, 0, 0.3)
+			weld.C1 = CFrame.new(0, -1, 0) * CFrame.Angles(0, 0, math.rad(-30))
+			weld.Parent = handle
+			leftGrip = weld
+		end)
+		tool.Unequipped:Connect(function()
+			if leftGrip then
+				leftGrip:Destroy()
+				leftGrip = nil
+			end
+		end)
+	else
+		tool = buildHeldItem(def)
+	end
+
+	local backpack = player:FindFirstChild("Backpack")
+	if not backpack then
+		return
+	end
+	tool.Parent = backpack
+	-- No hotbar: equip the tool straight into the hands.
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health > 0 then
+		hum:EquipTool(tool)
+	end
 end
 
-Players.PlayerAdded:Connect(function(player)
-	player.CharacterAdded:Connect(function(_char)
-		giveSword(player)
-	end)
-	-- Handle the case where the character is already loaded when this script runs.
-	if player.Character then
-		giveSword(player)
-	end
+-- InventoryManager creates this on startup; WaitForChild bridges the script
+-- load-order race.
+local HeldItemSync = ServerStorage:WaitForChild("HeldItemSync") :: BindableEvent
+HeldItemSync.Event:Connect(equipFromInventory)
+
+Players.PlayerRemoving:Connect(function(player)
+	heldKey[player] = nil :: any
 end)
-
--- Handle players who were already in-game when the script loaded.
-for _, player in ipairs(Players:GetPlayers()) do
-	player.CharacterAdded:Connect(function(_char)
-		giveSword(player)
-	end)
-	if player.Character then
-		giveSword(player)
-	end
-end

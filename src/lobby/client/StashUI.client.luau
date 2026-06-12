@@ -71,6 +71,25 @@ local function drawSilhouette(container: Frame, category: string?, color: Color3
 	end
 end
 
+-- Render an item's visual into `container`: the real uploaded icon (def.imageId,
+-- from the ItemData bridge) when present, category silhouette as the fallback.
+local function drawItemIcon(container: Frame, def: any, fillColor: Color3)
+	if def and def.imageId then
+		for _, c in ipairs(container:GetChildren()) do
+			c:Destroy()
+		end
+		local img = Instance.new("ImageLabel")
+		img.BackgroundTransparency = 1
+		img.Size = UDim2.fromScale(1, 1)
+		img.ScaleType = Enum.ScaleType.Fit
+		img.Image = def.imageId
+		img.ZIndex = container.ZIndex + 1
+		img.Parent = container
+		return
+	end
+	drawSilhouette(container, def and def.category, fillColor)
+end
+
 -- ── State ────────────────────────────────────────────────────────────────────
 local payload: any = nil
 
@@ -382,7 +401,7 @@ local function startDrag(i: number)
 	if not st then return end
 	drag.active = true; drag.from = i
 	local def = InventoryConfig.byId[st.defId]
-	drawSilhouette(ghostSil, def and def.category, COL.silFill)
+	drawItemIcon(ghostSil, def, COL.silFill)
 	ghost.BackgroundColor3 = def and def.color:Lerp(COL.header, 0.55) or COL.header
 	ghost.Visible = true
 end
@@ -432,7 +451,7 @@ end
 local function setSlot(slot: Slot, st: ItemStack?)
 	if st then
 		local def = InventoryConfig.byId[st.defId]
-		drawSilhouette(slot.sil, def and def.category, COL.silFill)
+		drawItemIcon(slot.sil, def, COL.silFill)
 		slot.button.BackgroundColor3 = def and def.color:Lerp(COL.slot, 0.8) or COL.slot
 		slot.count.Text = (def and def.stackable and st.count > 0) and tostring(st.count) or ""
 	else

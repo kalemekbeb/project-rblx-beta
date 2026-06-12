@@ -76,6 +76,24 @@ Config.EXTRACTION = {
 	SUBTITLE_TEXT = "transferring to safe-zone",
 }
 
+Config.CONSUMABLES = {
+	-- Quick-slot consumable effects (server: ConsumableEffects). Heal values for
+	-- bandage/surgical kit come from the wiki item text; the rest are gameplay
+	-- TUNING constants (the wiki describes over-time/contextual effects we
+	-- flatten for this game).
+	BANDAGE_HEAL = 15,         -- wiki: "Provides 15 recoverable base healing"
+	HEALING_POTION_HEAL = 25,  -- tuning (wiki effect is heal-over-time)
+	PROTECTION_MULT = 0.5,     -- tuning: incoming damage × this while active
+	PROTECTION_DURATION = 12,  -- seconds
+	INVIS_DURATION = 10,       -- seconds
+	INVIS_TRANSPARENCY = 0.85, -- body part transparency while invisible
+	TORCH_DURATION = 60,       -- seconds of carried light per torch
+	TORCH_BRIGHTNESS = 1.4,
+	TORCH_RANGE = 26,
+	THROW_SPEED = 90,          -- studs/sec for thrown knives/axes
+	THROW_LIFETIME = 3,        -- seconds before a missed throw despawns
+}
+
 Config.MODULAR_DUNGEON = {
 	-- How the modular dungeon participates:
 	--   "runs"       — GameManager builds the modular dungeon each run and drives

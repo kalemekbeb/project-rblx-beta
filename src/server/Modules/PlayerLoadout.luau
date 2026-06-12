@@ -127,6 +127,13 @@ function PlayerLoadout.applyDamage(victim: Humanoid, baseDamage: number)
 		if player then
 			mult = PlayerLoadout.getArmourStats(player).damageMultiplier
 		end
+		-- Potion of Protection (ConsumableEffects): temporary incoming-damage
+		-- reduction, set as a character attribute so every damage source routed
+		-- through here honours it.
+		local shield = (char :: Instance):GetAttribute("DamageShieldMult")
+		if typeof(shield) == "number" then
+			mult *= shield
+		end
 	end
 	victim:TakeDamage(math.max(0, baseDamage * mult))
 end

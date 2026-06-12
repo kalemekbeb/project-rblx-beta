@@ -452,13 +452,14 @@ do
 	check("gridIndex/gridColRow round-trip", ok)
 end
 
+-- NOTE: the item catalogue is bridged from ReplicatedStorage.ItemData at runtime,
+-- which isn't reachable headlessly — ITEMS is empty here by design, so sizeOf
+-- only has its unknown-id default to verify. Item-specific behaviour is covered
+-- by the InventoryGrid section below with injected fake defs.
 do
-	local gw, gh = IC.sizeOf("greatsword")
-	check("greatsword is 1x4", gw == 1 and gh == 4)
-	local hw, hh = IC.sizeOf("knight_helm")
-	check("knight_helm is 2x2", hw == 2 and hh == 2)
 	local uw, uh = IC.sizeOf("nope")
 	check("unknown item defaults to 1x1", uw == 1 and uh == 1)
+	check("headless catalogue is empty (ItemData bridge unavailable)", #IC.ITEMS == 0)
 end
 
 local function listEq(a, b): boolean
@@ -488,107 +489,140 @@ end
 local st = IG.stack
 local gridRef = function(i) return { zone = "grid", index = i } end
 
+-- InventoryGrid takes its config injected, so the tests run against a small fake
+-- catalogue (the real one is bridged from ItemData and unavailable headlessly).
+-- Grid maths (footprintCells / GRID_SLOTS) delegates to the real InventoryConfig.
+local FAKE_ITEMS: { [string]: any } = {
+	ring   = { id = "ring",   category = "Ring",       stackable = false, w = 1, h = 1 },
+	ring2  = { id = "ring2",  category = "Ring",       stackable = false, w = 1, h = 1 },
+	helm   = { id = "helm",   category = "Helmet",     stackable = false, w = 2, h = 2 },
+	sword  = { id = "sword",  category = "Weapon",     stackable = false, w = 1, h = 3 },
+	great  = { id = "great",  category = "Weapon",     stackable = false, w = 1, h = 4 },
+	knife  = { id = "knife",  category = "Consumable", stackable = true, maxStack = 99, w = 1, h = 1 },
+	potion = { id = "potion", category = "Consumable", stackable = true, maxStack = 99, w = 1, h = 1 },
+}
+local FakeCfg = {
+	GRID_SLOTS = IC.GRID_SLOTS,
+	byId = FAKE_ITEMS,
+	footprintCells = IC.footprintCells,
+	sizeOf = function(defId)
+		local d = FAKE_ITEMS[defId]
+		if d then return d.w or 1, d.h or 1 end
+		return 1, 1
+	end,
+	categoryOf = function(stack)
+		local d = stack and FAKE_ITEMS[stack.defId]
+		return d and d.category or nil
+	end,
+	fitsSlot = function(stack, slotId)
+		if not stack then return false end
+		local d = FAKE_ITEMS[stack.defId]
+		local accepts = IC.SLOT_ACCEPTS[slotId]
+		return d ~= nil and accepts ~= nil and d.category == accepts
+	end,
+}
+
 -- Plain move into an empty grid cell.
 do
 	local s = emptyState()
-	s.grid[1] = st("silver_ring")
-	local ok = IG.doMove(IC, s, gridRef(1), gridRef(5))
-	check("move to empty grid cell", ok == true and s.grid[5] ~= nil and s.grid[5].defId == "silver_ring" and s.grid[1] == nil)
+	s.grid[1] = st("ring")
+	local ok = IG.doMove(FakeCfg, s, gridRef(1), gridRef(5))
+	check("move to empty grid cell", ok == true and s.grid[5] ~= nil and s.grid[5].defId == "ring" and s.grid[1] == nil)
 end
 
 -- Guard cases: same slot, empty source, off-grid footprint.
 do
 	local s = emptyState()
-	s.grid[1] = st("silver_ring")
-	local ok1, err1 = IG.doMove(IC, s, gridRef(1), gridRef(1))
+	s.grid[1] = st("ring")
+	local ok1, err1 = IG.doMove(FakeCfg, s, gridRef(1), gridRef(1))
 	check("same slot rejected", ok1 == false and err1 == "Same slot")
-	local ok2, err2 = IG.doMove(IC, s, gridRef(20), gridRef(5))
+	local ok2, err2 = IG.doMove(FakeCfg, s, gridRef(20), gridRef(5))
 	check("empty source rejected", ok2 == false and err2 == "Nothing to move")
 	s.grid[1] = nil
-	s.grid[2] = st("greatsword") -- 1x4
-	local ok3, err3 = IG.doMove(IC, s, gridRef(2), gridRef(21)) -- anchor row 2 + h4 overflows
+	s.grid[2] = st("great") -- 1x4
+	local ok3, err3 = IG.doMove(FakeCfg, s, gridRef(2), gridRef(21)) -- anchor row 2 + h4 overflows
 	check("off-grid footprint rejected", ok3 == false and err3 == "Off grid")
 end
 
 -- Grid↔grid swap of two 1x1 items that both fit.
 do
 	local s = emptyState()
-	s.grid[1] = st("silver_ring")
-	s.grid[5] = st("ruby_ring")
-	local ok = IG.doMove(IC, s, gridRef(1), gridRef(5))
-	check("1x1 swap succeeds", ok == true and s.grid[5].defId == "silver_ring" and s.grid[1].defId == "ruby_ring")
+	s.grid[1] = st("ring")
+	s.grid[5] = st("ring2")
+	local ok = IG.doMove(FakeCfg, s, gridRef(1), gridRef(5))
+	check("1x1 swap succeeds", ok == true and s.grid[5].defId == "ring" and s.grid[1].defId == "ring2")
 end
 
 -- Stack merge of like stackables; partial-then-full behaviour.
 do
 	local s = emptyState()
-	s.grid[1] = st("throwing_knife", 10)
-	s.grid[2] = st("throwing_knife", 5)
-	local ok = IG.doMove(IC, s, gridRef(1), gridRef(2))
+	s.grid[1] = st("knife", 10)
+	s.grid[2] = st("knife", 5)
+	local ok = IG.doMove(FakeCfg, s, gridRef(1), gridRef(2))
 	check("stack merge combines counts", ok == true and s.grid[2].count == 15 and s.grid[1] == nil)
 
 	local s2 = emptyState()
-	s2.grid[1] = st("health_potion", 5)
-	s2.grid[2] = st("health_potion", 99) -- full (maxStack 99)
-	local ok2, err2 = IG.doMove(IC, s2, gridRef(1), gridRef(2))
+	s2.grid[1] = st("potion", 5)
+	s2.grid[2] = st("potion", 99) -- full (maxStack 99)
+	local ok2, err2 = IG.doMove(FakeCfg, s2, gridRef(1), gridRef(2))
 	check("merge into full stack rejected", ok2 == false and err2 == "Stack full" and s2.grid[1].count == 5 and s2.grid[2].count == 99)
 end
 
 -- Grid → equip: valid category, and a type mismatch.
 do
 	local s = emptyState()
-	s.grid[1] = st("iron_sword")
-	local ok = IG.doMove(IC, s, gridRef(1), { zone = "equip", index = "Weapon1" })
-	check("equip valid weapon", ok == true and s.equip.Weapon1.defId == "iron_sword" and s.grid[1] == nil)
+	s.grid[1] = st("sword")
+	local ok = IG.doMove(FakeCfg, s, gridRef(1), { zone = "equip", index = "Weapon1" })
+	check("equip valid weapon", ok == true and s.equip.Weapon1.defId == "sword" and s.grid[1] == nil)
 
 	local s2 = emptyState()
-	s2.grid[1] = st("silver_ring")
-	local ok2, err2 = IG.doMove(IC, s2, gridRef(1), { zone = "equip", index = "Helmet" })
+	s2.grid[1] = st("ring")
+	local ok2, err2 = IG.doMove(FakeCfg, s2, gridRef(1), { zone = "equip", index = "Helmet" })
 	check("equip type mismatch rejected", ok2 == false and err2 == "Item doesn't fit there")
 end
 
 -- Equip → grid: a multi-cell weapon drops back into the grid.
 do
 	local s = emptyState()
-	s.equip.Weapon1 = st("iron_sword") -- 1x3
-	local ok = IG.doMove(IC, s, { zone = "equip", index = "Weapon1" }, gridRef(1))
-	check("unequip into grid", ok == true and s.grid[1].defId == "iron_sword" and s.equip.Weapon1 == nil)
+	s.equip.Weapon1 = st("sword") -- 1x3
+	local ok = IG.doMove(FakeCfg, s, { zone = "equip", index = "Weapon1" }, gridRef(1))
+	check("unequip into grid", ok == true and s.grid[1].defId == "sword" and s.equip.Weapon1 == nil)
 end
 
 -- Swap where the displaced item won't fit back (off-grid) → original state restored.
 do
 	local s = emptyState()
-	s.grid[1] = st("knight_helm")     -- 2x2 occupies 1,2,11,12
-	s.grid[10] = st("silver_ring")    -- top-right corner
-	local ok, err = IG.doMove(IC, s, gridRef(10), gridRef(1)) -- helm would land at col9 → off-grid
+	s.grid[1] = st("helm")    -- 2x2 occupies 1,2,11,12
+	s.grid[10] = st("ring")   -- top-right corner
+	local ok, err = IG.doMove(FakeCfg, s, gridRef(10), gridRef(1)) -- helm would land at col9 → off-grid
 	check("unfittable swap rejected", ok == false and err == "Doesn't fit")
-	check("unfittable swap restores state", s.grid[1].defId == "knight_helm" and s.grid[10].defId == "silver_ring")
+	check("unfittable swap restores state", s.grid[1].defId == "helm" and s.grid[10].defId == "ring")
 end
 
 -- A footprint overlapping two distinct items can't be placed.
 do
 	local s = emptyState()
-	s.grid[1] = st("knight_helm")  -- 2x2
-	s.grid[5] = st("silver_ring")
-	s.grid[6] = st("ruby_ring")
-	local ok, err = IG.doMove(IC, s, gridRef(1), gridRef(5)) -- 2x2 at 5 covers 5,6,15,16 (two items)
-	check("placement over two items rejected", ok == false and err == "Doesn't fit" and s.grid[1].defId == "knight_helm")
+	s.grid[1] = st("helm") -- 2x2
+	s.grid[5] = st("ring")
+	s.grid[6] = st("ring2")
+	local ok, err = IG.doMove(FakeCfg, s, gridRef(1), gridRef(5)) -- 2x2 at 5 covers 5,6,15,16 (two items)
+	check("placement over two items rejected", ok == false and err == "Doesn't fit" and s.grid[1].defId == "helm")
 end
 
 -- addItemToGrid: place, merge-then-overflow, and a full grid.
 do
 	local s = emptyState()
-	local added = IG.addItemToGrid(IC, s, "health_potion", 10)
+	local added = IG.addItemToGrid(FakeCfg, s, "potion", 10)
 	check("addItemToGrid places a fresh stack", added == 10 and s.grid[1] ~= nil and s.grid[1].count == 10)
 
 	local s2 = emptyState()
-	s2.grid[1] = st("health_potion", 95)
-	local added2 = IG.addItemToGrid(IC, s2, "health_potion", 10) -- 4 tops cell 1, 6 spill to a new cell
+	s2.grid[1] = st("potion", 95)
+	local added2 = IG.addItemToGrid(FakeCfg, s2, "potion", 10) -- 4 top cell 1, 6 spill to a new cell
 	check("addItemToGrid merges then spills", added2 == 10 and s2.grid[1].count == 99)
 
 	local s3 = emptyState()
-	for i = 1, IC.GRID_SLOTS do s3.grid[i] = st("silver_ring") end -- grid full of 1x1s
-	local added3 = IG.addItemToGrid(IC, s3, "silver_ring", 1)
+	for i = 1, IC.GRID_SLOTS do s3.grid[i] = st("ring") end -- grid full of 1x1s
+	local added3 = IG.addItemToGrid(FakeCfg, s3, "ring", 1)
 	check("addItemToGrid returns 0 when full", added3 == 0)
 end
 

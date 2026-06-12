@@ -27,6 +27,8 @@ local LobbyShared     = ReplicatedStorage:WaitForChild("LobbyShared")
 local InventoryConfig = require(LobbyShared:WaitForChild("InventoryConfig"))
 local InventoryGrid   = require(LobbyShared:WaitForChild("InventoryGrid"))
 local Shared          = ReplicatedStorage:WaitForChild("Shared")
+-- Server sibling: applies the actual consumable/throwable effects on use.
+local ConsumableEffects = require(script.Parent:WaitForChild("Modules"):WaitForChild("ConsumableEffects"))
 
 type ItemStack    = InventoryConfig.ItemStack
 type ItemCategory = InventoryConfig.ItemCategory
@@ -40,6 +42,10 @@ type InvState = {
 	activeB : number,                      -- active index within BANK_B
 	activeWeapon : string,                 -- "Weapon1" | "Weapon2" — only this one's stats apply
 	gold    : number,
+	-- What's physically in the hands: the active weapon slot, the active slot of a
+	-- quick bank, or nothing (holstered via X). Drives the held Tool (SwordGiver).
+	heldMode : string,                     -- "weapon" | "bank" | "none"
+	heldBank : string,                     -- "A" | "B" (meaningful while heldMode == "bank")
 }
 
 local state: { [Player]: InvState } = {}
@@ -83,29 +89,29 @@ local function freshState(): InvState
 		activeB = InventoryConfig.BANK_B[1],
 		activeWeapon = "Weapon1",
 		gold    = 42,
+		heldMode = "weapon", -- spawn with the active weapon drawn
+		heldBank = "A",
 	}
-	-- Equipment
-	s.equip.Helmet     = stack("knight_helm")
-	s.equip.Chestplate = stack("iron_chestplate")
-	s.equip.Pants      = stack("iron_pants")
-	s.equip.Boots      = stack("iron_boots")
+	-- Equipment: the Dark and Darker "squire" starter kit (base-tier real items).
+	-- No Pendant/Ring starters — the new catalogue's necklaces/rings are Treasure.
+	s.equip.Helmet     = stack("leather_cap")
+	s.equip.Chestplate = stack("padded_tunic")
+	s.equip.Pants      = stack("cloth_pants")
+	s.equip.Boots      = stack("old_shoes")
 	s.equip.Gloves     = stack("leather_gloves")
-	s.equip.Pendant    = stack("gold_pendant")
-	s.equip.RingLeft   = stack("ruby_ring")
-	s.equip.Weapon1    = stack("iron_sword")
-	s.equip.Weapon2    = stack("greatsword")
-	-- Quick banks: A = potion/bandage, B = knives/torch
-	s.quick[1] = stack("health_potion", 15)
-	s.quick[2] = stack("bandage", 10)
-	s.quick[4] = stack("throwing_knife", 15)
-	s.quick[5] = stack("torch", 5)
-	-- Grid: a few loose items
-	s.grid[1]  = stack("throwing_knife", 15)
-	s.grid[2]  = stack("throwing_knife", 10)
-	s.grid[3]  = stack("throwing_knife", 15)
-	s.grid[11] = stack("health_potion", 3)
-	s.grid[12] = stack("bandage", 6)
-	s.grid[13] = stack("silver_ring")
+	s.equip.Weapon1    = stack("arming_sword")
+	s.equip.Weapon2    = stack("falchion")
+	-- Quick banks: A = heals, B = throwables/light. Counts respect wiki stack sizes.
+	s.quick[1] = stack("potion_of_healing", 3)
+	s.quick[2] = stack("bandage", 3)
+	s.quick[4] = stack("throwing_knife", 2)
+	s.quick[5] = stack("torch", 2)
+	-- Grid: a few loose items (footprints: knife/bandage/gem 1×1, chalice 1×2)
+	s.grid[1]  = stack("throwing_knife", 2)
+	s.grid[2]  = stack("bandage", 2)
+	s.grid[11] = stack("blue_sapphire")
+	s.grid[12] = stack("ruby")
+	s.grid[13] = stack("gold_chalice")
 	return s
 end
 
@@ -123,7 +129,7 @@ end
 
 type Ref = { zone: string, index: any }
 
-local function validRef(s: InvState, ref: any): boolean
+local function validRef(_s: InvState, ref: any): boolean
 	if type(ref) ~= "table" then return false end
 	local zone, index = ref.zone, ref.index
 	if zone == "grid" then
@@ -206,9 +212,10 @@ local function doCycleBank(s: InvState, bank: string): (boolean, string?)
 end
 
 -- Use one unit from the active slot of a bank (Mouse1 on a held consumable).
--- Decrements the stack; clears the slot at zero. The actual consumable effect is
--- gameplay-side and out of scope here — this just spends the item.
-local function doUseActive(s: InvState, bank: string): (boolean, string?)
+-- The effect (heal / throw / light / buff) is applied by ConsumableEffects; the
+-- stack is only consumed when the effect actually fired, so a full-health heal
+-- or an unusable item never wastes a charge.
+local function doUseActive(player: Player, s: InvState, bank: string): (boolean, string?)
 	local activeIdx: number
 	if bank == "A" then
 		activeIdx = s.activeA
@@ -219,6 +226,10 @@ local function doUseActive(s: InvState, bank: string): (boolean, string?)
 	end
 	local item = s.quick[activeIdx]
 	if not item then return false, "Empty slot" end
+	local ok, err = ConsumableEffects.use(player, item.defId)
+	if not ok then
+		return false, err
+	end
 	item.count -= 1
 	if item.count <= 0 then s.quick[activeIdx] = nil end
 	return true
@@ -376,6 +387,28 @@ InventorySnapshot.OnInvoke = function(player: any): { gold: number, items: { { d
 	return { gold = s.gold or 0, items = items }
 end
 
+-- ── Held-item sync (SwordGiver bridge) ───────────────────────────────────────
+-- Server-only event telling SwordGiver what the player physically holds:
+--   (player, "weapon", defId)     — the active weapon slot's item (keys 1/2)
+--   (player, "consumable", defId) — the active quick-bank slot's item (keys 3/4)
+--   (player, nil, nil)            — bare hands (empty slot, or holstered via X)
+local HeldItemSync: BindableEvent = Instance.new("BindableEvent")
+HeldItemSync.Name = "HeldItemSync"
+HeldItemSync.Parent = ServerStorage
+
+local function syncHeld(player: Player, s: InvState)
+	if s.heldMode == "weapon" then
+		local item = s.equip[s.activeWeapon]
+		HeldItemSync:Fire(player, item and "weapon" or nil, item and item.defId or nil)
+	elseif s.heldMode == "bank" then
+		local idx = if s.heldBank == "B" then s.activeB else s.activeA
+		local item = s.quick[idx]
+		HeldItemSync:Fire(player, item and "consumable" or nil, item and item.defId or nil)
+	else
+		HeldItemSync:Fire(player, nil, nil)
+	end
+end
+
 -- ── Action dispatch ──────────────────────────────────────────────────────────
 
 InventoryAction.OnServerInvoke = function(player: Player, action: any): (boolean, string?)
@@ -394,19 +427,43 @@ InventoryAction.OnServerInvoke = function(player: Player, action: any): (boolean
 		if not validRef(s, action.ref) then return false, "Bad ref" end
 		ok, err = doRightClick(s, action.ref)
 	elseif action.type == "cycleBank" then
-		ok, err = doCycleBank(s, action.bank)
+		if action.bank ~= "A" and action.bank ~= "B" then
+			return false, "Bad bank"
+		end
+		if s.heldMode ~= "bank" or s.heldBank ~= action.bank then
+			-- First press DRAWS the bank's active slot into the hand;
+			-- pressing the same key again cycles within the bank.
+			s.heldMode = "bank"
+			s.heldBank = action.bank
+			ok = true
+		else
+			ok, err = doCycleBank(s, action.bank)
+		end
 	elseif action.type == "useActive" then
-		ok, err = doUseActive(s, action.bank)
+		ok, err = doUseActive(player, s, action.bank)
 	elseif action.type == "setWeapon" then
-		-- Select which weapon is "held" (only its stats apply).
+		-- Select which weapon is "held" (only its stats apply). Also switches
+		-- back to weapon mode when a consumable was drawn.
 		if action.slot ~= "Weapon1" and action.slot ~= "Weapon2" then
 			return false, "Bad weapon slot"
 		end
-		if s.activeWeapon ~= action.slot then
+		if s.activeWeapon ~= action.slot or s.heldMode ~= "weapon" then
 			s.activeWeapon = action.slot
+			s.heldMode = "weapon"
 			ok = true
 		else
+			-- Already drawn: not a state change, but re-assert the held tool so
+			-- pressing the key again restores a missing weapon.
+			syncHeld(player, s)
 			ok, err = false, "Already active"
+		end
+	elseif action.type == "holster" then
+		-- X: put everything away (weapon or consumable).
+		if s.heldMode == "none" then
+			ok, err = false, "Already holstered"
+		else
+			s.heldMode = "none"
+			ok = true
 		end
 	else
 		return false, "Unknown action"
@@ -415,6 +472,7 @@ InventoryAction.OnServerInvoke = function(player: Player, action: any): (boolean
 	if ok then
 		sync(player)
 		fireRecompute(player)  -- equip/inventory changed -> refresh the stat panel
+		syncHeld(player, s)    -- hands may have changed -> update the held tool
 	end
 	return ok, err
 end
@@ -433,6 +491,21 @@ local function onPlayerAdded(player: Player)
 			sync(player)
 			if conn then conn:Disconnect(); conn = nil end
 		end)
+	end
+	-- Persistent: every (re)spawn re-equips the active inventory weapon (the old
+	-- tool dies with the character). Short wait lets the Backpack settle.
+	player.CharacterAdded:Connect(function()
+		task.wait(0.2)
+		local s = state[player]
+		if s and player.Parent then
+			syncHeld(player, s)
+		end
+	end)
+	if player.Character then
+		local s = state[player]
+		if s then
+			syncHeld(player, s)
+		end
 	end
 end
 

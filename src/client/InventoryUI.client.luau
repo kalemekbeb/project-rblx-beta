@@ -18,11 +18,28 @@
 
 local Players           = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local StarterGui        = game:GetService("StarterGui")
 local UserInputService  = game:GetService("UserInputService")
 local RunService        = game:GetService("RunService")
 
 local player = Players.LocalPlayer
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+
+-- This inventory REPLACES the default Roblox backpack: hide the CoreGui hotbar
+-- so the number keys reach our handlers (the hotbar consumed 1-9 as
+-- gameProcessed, which is why weapon select and bank cycling went dead).
+-- Retry until the CoreGui call is accepted (it can reject very early in load).
+task.spawn(function()
+	for _ = 1, 20 do
+		local ok = pcall(function()
+			StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
+		end)
+		if ok then
+			return
+		end
+		task.wait(0.5)
+	end
+end)
 
 local LobbyShared     = ReplicatedStorage:WaitForChild("LobbyShared")
 local InventoryConfig = require(LobbyShared:WaitForChild("InventoryConfig"))
@@ -97,6 +114,7 @@ local function drawSilhouette(container: Frame, category: string?, color: Color3
 		f.BorderSizePixel    = 0
 		f.Position           = UDim2.fromScale(r[1], r[2])
 		f.Size               = UDim2.fromScale(r[3], r[4])
+		f.ZIndex             = container.ZIndex + 1
 		f.Parent             = container
 		local shape = r[5]
 		if shape == "circle" then
@@ -112,6 +130,27 @@ local function drawSilhouette(container: Frame, category: string?, color: Color3
 			Instance.new("UICorner", f).CornerRadius = UDim.new(0, 2)
 		end
 	end
+end
+
+-- Render an item's visual into `container`: the real uploaded icon (def.imageId,
+-- from the ItemData bridge) when present, category silhouette as the fallback.
+local function drawItemIcon(container: Frame, def: any, fillColor: Color3)
+	if def and def.imageId then
+		for _, c in ipairs(container:GetChildren()) do
+			c:Destroy()
+		end
+		local img = Instance.new("ImageLabel")
+		img.BackgroundTransparency = 1
+		img.Size = UDim2.fromScale(1, 1)
+		img.ScaleType = Enum.ScaleType.Fit
+		img.Image = def.imageId
+		-- Explicit ZIndex above the container: grid tiles use elevated ZIndexes
+		-- (tile 5 / sil 6), and a default-ZIndex image sorts behind the tile fill.
+		img.ZIndex = container.ZIndex + 1
+		img.Parent = container
+		return
+	end
+	drawSilhouette(container, def and def.category, fillColor)
 end
 
 -- ── Client-only state ────────────────────────────────────────────────────────
@@ -311,8 +350,7 @@ end
 local function setSlotVisual(t: Target, st: ItemStack?, highlighted: boolean)
 	if st then
 		local def = InventoryConfig.byId[st.defId]
-		local cat = def and def.category
-		drawSilhouette(t.sil, cat, COL.silFill)
+		drawItemIcon(t.sil, def, COL.silFill)
 		t.button.BackgroundColor3 = def and def.color:Lerp(COL.slot, 0.8) or COL.slot
 		t.count.Text = (def and def.stackable and st.count > 0) and tostring(st.count) or ""
 	else
@@ -368,7 +406,7 @@ local function renderGridItems()
 			sil.BackgroundTransparency = 1
 			sil.ZIndex = 6
 			sil.Parent = tile
-			drawSilhouette(sil, def and def.category, COL.silFill)
+			drawItemIcon(sil, def, COL.silFill)
 			if def and def.stackable and it.count > 1 then
 				local c = Instance.new("TextLabel")
 				c.AnchorPoint = Vector2.new(1, 1)
@@ -496,7 +534,7 @@ local function startDrag(itemRef: { zone: string, index: any }, clickCell: numbe
 		drag.gdx, drag.gdy = cc - ac, cr - ar
 	end
 	ghost.Size = UDim2.fromOffset(w * GRID_CELL + (w - 1) * GRID_GAP, h * GRID_CELL + (h - 1) * GRID_GAP)
-	drawSilhouette(ghostSil, def and def.category, COL.silFill)
+	drawItemIcon(ghostSil, def, COL.silFill)
 	ghost.BackgroundColor3 = def and def.color:Lerp(COL.header, 0.55) or COL.header
 	ghost.Visible = true
 	hideTooltip()
@@ -574,6 +612,11 @@ local function setOpen(open: boolean)
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 	else
 		if drag.active then endDrag() end
+		hideTooltip()
+		-- Hand the cursor back to first-person play: hide the icon and re-lock
+		-- it to centre (same restore exitChestMode performs).
+		UserInputService.MouseIconEnabled = false
+		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 	end
 end
 
@@ -632,6 +675,10 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 			lastBank = "B"; holdingConsumable = true
 			invoke({ type = "cycleBank", bank = "B" })
 		end
+	elseif kc == K.Holster then
+		-- X: put away whatever is in hand (weapon or consumable).
+		holdingConsumable = false
+		invoke({ type = "holster" })
 	elseif input.UserInputType == Enum.UserInputType.MouseButton1 and not isOpen and holdingConsumable then
 		invoke({ type = "useActive", bank = lastBank })
 	end
@@ -708,8 +755,9 @@ local function layoutGrid(ox: number, oy: number)
 end
 
 -- ── Chest panel (centre) ─────────────────────────────────────────────────────
-local CHEST_COLS, CHEST_ROWS = 3, 4
-local CHEST_CELL, CHEST_GAP = 56, 8
+-- 6×4 cells so multi-cell footprints (2×3 cuirasses, 1×4 two-handers) fit whole.
+local CHEST_COLS, CHEST_ROWS = 6, 4
+local CHEST_CELL, CHEST_GAP = 44, 4
 
 local chestPanel = Instance.new("Frame")
 chestPanel.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -736,9 +784,10 @@ chestTitle.TextColor3 = COL.text
 chestTitle.TextXAlignment = Enum.TextXAlignment.Left
 chestTitle.Parent = chestPanel
 
--- Chest slot grid + interaction state.
-type ChestSlot = { button: TextButton, sil: Frame, count: TextLabel }
-local chestSlots: { ChestSlot } = {}
+-- Chest interaction state. Items render as footprint-sized tiles packed into a
+-- backdrop grid; every tile is keyed by its index in the chestItems ARRAY (the
+-- server's take protocol is index-based and unchanged by the visual footprint).
+local chestTiles: { TextButton } = {}
 local chestKey: string? = nil
 local chestItems: { { defId: string, count: number } } = {}
 local chestPosition: Vector3? = nil
@@ -753,70 +802,24 @@ local function chestInvoke(action: any)
 	end)
 end
 
+-- Static backdrop of empty cells; footprint-sized item tiles render on top
+-- (renderChest). Cells are purely visual — interaction lives on the tiles.
+local CHEST_GRID_X = math.floor((340 - (CHEST_COLS * CHEST_CELL + (CHEST_COLS - 1) * CHEST_GAP)) / 2)
+local CHEST_GRID_Y = 48
 do
-	local gridW = CHEST_COLS * CHEST_CELL + (CHEST_COLS - 1) * CHEST_GAP
-	local startX = math.floor((340 - gridW) / 2)
-	local startY = 48
 	for i = 1, CHEST_COLS * CHEST_ROWS do
 		local col = (i - 1) % CHEST_COLS
 		local row = math.floor((i - 1) / CHEST_COLS)
-		local button = Instance.new("TextButton")
-		button.Position = UDim2.fromOffset(startX + col * (CHEST_CELL + CHEST_GAP), startY + row * (CHEST_CELL + CHEST_GAP))
-		button.Size = UDim2.fromOffset(CHEST_CELL, CHEST_CELL)
-		button.BackgroundColor3 = COL.slot
-		button.BorderSizePixel = 0
-		button.AutoButtonColor = false
-		button.Text = ""
-		button.Parent = chestPanel
-		Instance.new("UICorner", button).CornerRadius = UDim.new(0, 5)
+		local cell = Instance.new("Frame")
+		cell.Position = UDim2.fromOffset(CHEST_GRID_X + col * (CHEST_CELL + CHEST_GAP), CHEST_GRID_Y + row * (CHEST_CELL + CHEST_GAP))
+		cell.Size = UDim2.fromOffset(CHEST_CELL, CHEST_CELL)
+		cell.BackgroundColor3 = COL.slot
+		cell.BorderSizePixel = 0
+		cell.ZIndex = 2
+		cell.Parent = chestPanel
+		Instance.new("UICorner", cell).CornerRadius = UDim.new(0, 5)
 		local st = Instance.new("UIStroke")
-		st.Thickness = 1; st.Color = COL.slotBorder; st.Transparency = 0.35; st.Parent = button
-
-		local sil = Instance.new("Frame")
-		sil.AnchorPoint = Vector2.new(0.5, 0.5)
-		sil.Position = UDim2.fromScale(0.5, 0.5)
-		sil.Size = UDim2.new(1, -16, 1, -16)
-		sil.BackgroundTransparency = 1
-		sil.Parent = button
-
-		local count = Instance.new("TextLabel")
-		count.AnchorPoint = Vector2.new(1, 1)
-		count.Position = UDim2.new(1, -3, 1, -1)
-		count.Size = UDim2.new(1, -4, 0, 16)
-		count.BackgroundTransparency = 1
-		count.Font = Enum.Font.GothamBold
-		count.TextSize = 13
-		count.Text = ""
-		count.TextColor3 = COL.text
-		count.TextXAlignment = Enum.TextXAlignment.Right
-		count.TextYAlignment = Enum.TextYAlignment.Bottom
-		count.Parent = button
-
-		local slotIndex = i
-		button.MouseEnter:Connect(function()
-			chestHoverIndex = slotIndex
-			local item = chestItems[slotIndex]
-			if item and not chestDragIndex then
-				showTooltipFor(item.defId)
-			else
-				hideTooltip()
-			end
-		end)
-		button.MouseLeave:Connect(function()
-			if chestHoverIndex == slotIndex then chestHoverIndex = nil end
-			hideTooltip()
-		end)
-		button.MouseButton1Down:Connect(function()
-			if chestItems[slotIndex] then
-				chestDragIndex = slotIndex
-				local def = InventoryConfig.byId[chestItems[slotIndex].defId]
-				drawSilhouette(ghostSil, def and def.category, COL.silFill)
-				ghost.BackgroundColor3 = def and def.color:Lerp(COL.header, 0.55) or COL.header
-				ghost.Visible = true
-			end
-		end)
-
-		chestSlots[i] = { button = button, sil = sil, count = count }
+		st.Thickness = 1; st.Color = COL.slotBorder; st.Transparency = 0.35; st.Parent = cell
 	end
 end
 
@@ -839,21 +842,113 @@ end
 local takeAllBtn = chestButton("Take All", 16, 188)
 local closeBtn = chestButton("Close", 216, 108)
 
--- ── Render chest contents ────────────────────────────────────────────────────
+-- ── Render chest contents (footprint-sized tiles, first-fit packed) ──────────
 local function renderChest()
-	for i = 1, #chestSlots do
-		local cs = chestSlots[i]
-		local item = chestItems[i]
-		if item then
-			local def = InventoryConfig.byId[item.defId]
-			drawSilhouette(cs.sil, def and def.category, COL.silFill)
-			cs.button.BackgroundColor3 = def and def.color:Lerp(COL.slot, 0.8) or COL.slot
-			cs.count.Text = (item.count > 1) and tostring(item.count) or ""
-		else
-			drawSilhouette(cs.sil, nil, COL.silEmpty)
-			cs.button.BackgroundColor3 = COL.slot
-			cs.count.Text = ""
+	for _, t in chestTiles do
+		t:Destroy()
+	end
+	table.clear(chestTiles)
+
+	-- First-fit packer over the backdrop grid. Items keep their inventory
+	-- footprint; a crowded chest shrinks the offender to 1×1 rather than hiding it.
+	local occ: { [number]: boolean } = {}
+	local function tryPlace(w: number, h: number): (number?, number?)
+		for anchor = 0, CHEST_COLS * CHEST_ROWS - 1 do
+			local col, row = anchor % CHEST_COLS, math.floor(anchor / CHEST_COLS)
+			if col + w <= CHEST_COLS and row + h <= CHEST_ROWS then
+				local free = true
+				for dr = 0, h - 1 do
+					for dc = 0, w - 1 do
+						if occ[(row + dr) * CHEST_COLS + (col + dc) + 1] then
+							free = false
+						end
+					end
+				end
+				if free then
+					for dr = 0, h - 1 do
+						for dc = 0, w - 1 do
+							occ[(row + dr) * CHEST_COLS + (col + dc) + 1] = true
+						end
+					end
+					return col, row
+				end
+			end
 		end
+		return nil, nil
+	end
+
+	for index, item in ipairs(chestItems) do
+		local def = InventoryConfig.byId[item.defId]
+		local w, h = sizeOf(item.defId)
+		w, h = math.min(w, CHEST_COLS), math.min(h, CHEST_ROWS)
+		local col, row = tryPlace(w, h)
+		if not col then
+			w, h = 1, 1
+			col, row = tryPlace(1, 1)
+		end
+		col, row = col or 0, row or 0
+
+		local tile = Instance.new("TextButton")
+		tile.Position = UDim2.fromOffset(CHEST_GRID_X + col * (CHEST_CELL + CHEST_GAP), CHEST_GRID_Y + row * (CHEST_CELL + CHEST_GAP))
+		tile.Size = UDim2.fromOffset(w * CHEST_CELL + (w - 1) * CHEST_GAP, h * CHEST_CELL + (h - 1) * CHEST_GAP)
+		tile.BackgroundColor3 = def and def.color:Lerp(COL.slot, 0.8) or COL.slot
+		tile.BorderSizePixel = 0
+		tile.AutoButtonColor = false
+		tile.Text = ""
+		tile.ZIndex = 3
+		tile.Parent = chestPanel
+		Instance.new("UICorner", tile).CornerRadius = UDim.new(0, 5)
+		local st = Instance.new("UIStroke")
+		st.Thickness = 1; st.Color = COL.slotBorder; st.Transparency = 0.2; st.Parent = tile
+
+		local sil = Instance.new("Frame")
+		sil.AnchorPoint = Vector2.new(0.5, 0.5)
+		sil.Position = UDim2.fromScale(0.5, 0.5)
+		sil.Size = UDim2.new(1, -16, 1, -16)
+		sil.BackgroundTransparency = 1
+		sil.ZIndex = 4
+		sil.Parent = tile
+		drawItemIcon(sil, def, COL.silFill)
+
+		if item.count > 1 then
+			local c = Instance.new("TextLabel")
+			c.AnchorPoint = Vector2.new(1, 1)
+			c.Position = UDim2.new(1, -3, 1, -1)
+			c.Size = UDim2.fromOffset(40, 16)
+			c.BackgroundTransparency = 1
+			c.Font = Enum.Font.GothamBold
+			c.TextSize = 13
+			c.TextColor3 = COL.text
+			c.TextXAlignment = Enum.TextXAlignment.Right
+			c.TextYAlignment = Enum.TextYAlignment.Bottom
+			c.ZIndex = 6
+			c.Text = tostring(item.count)
+			c.Parent = tile
+		end
+
+		tile.MouseEnter:Connect(function()
+			chestHoverIndex = index
+			if not chestDragIndex then
+				showTooltipFor(item.defId)
+			else
+				hideTooltip()
+			end
+		end)
+		tile.MouseLeave:Connect(function()
+			if chestHoverIndex == index then
+				chestHoverIndex = nil
+			end
+			hideTooltip()
+		end)
+		tile.MouseButton1Down:Connect(function()
+			chestDragIndex = index
+			ghost.Size = tile.Size
+			drawItemIcon(ghostSil, def, COL.silFill)
+			ghost.BackgroundColor3 = def and def.color:Lerp(COL.header, 0.55) or COL.header
+			ghost.Visible = true
+		end)
+
+		table.insert(chestTiles, tile)
 	end
 end
 
@@ -922,6 +1017,7 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 		local idx = chestDragIndex
 		chestDragIndex = nil
 		ghost.Visible = false
+		ghost.Size = UDim2.fromOffset(GRID_CELL, GRID_CELL) -- chest drags resize it
 		local droppedOnBag = hoverTarget ~= nil
 		local clickedInPlace = chestHoverIndex == idx
 		if (droppedOnBag or clickedInPlace) and chestKey then
@@ -939,6 +1035,7 @@ UserInputService.WindowFocusReleased:Connect(function()
 	if chestDragIndex then
 		chestDragIndex = nil
 		ghost.Visible = false
+		ghost.Size = UDim2.fromOffset(GRID_CELL, GRID_CELL)
 	end
 end)
 

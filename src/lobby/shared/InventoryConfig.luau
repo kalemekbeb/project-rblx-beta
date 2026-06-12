@@ -14,10 +14,12 @@ local InventoryConfig = {}
 -- ── Item categories ──────────────────────────────────────────────────────────
 -- Every item belongs to exactly one category. Equipment slots are type-locked
 -- to one category (see SLOT_ACCEPTS); "Consumable" items go into quick-action
--- slots and stack.
+-- slots and stack. "Gem" and "Treasure" are grid-only (sellable loot — they fit
+-- no equip slot and no quick bank).
 export type ItemCategory =
 	"Helmet" | "Chestplate" | "Pants" | "Boots" | "Gloves"
 	| "Pendant" | "Ring" | "Weapon" | "Consumable"
+	| "Gem" | "Treasure"
 
 -- ── Equipment slots ──────────────────────────────────────────────────────────
 -- Unique slot ids. Rings are two physical slots (left / right hand) that both
@@ -74,8 +76,10 @@ InventoryConfig.BANK_B = { 4, 5, 6 } :: { number }
 InventoryConfig.KEYS = {
 	Weapon1     = Enum.KeyCode.One,
 	Weapon2     = Enum.KeyCode.Two,
-	CycleBankA  = Enum.KeyCode.Three,
-	CycleBankB  = Enum.KeyCode.Four,
+	-- Bank B (throwables/torch) cycles on 3; Bank A (heals) cycles on 4.
+	CycleBankA  = Enum.KeyCode.Four,
+	CycleBankB  = Enum.KeyCode.Three,
+	Holster     = Enum.KeyCode.X,
 	ToggleInv   = Enum.KeyCode.Tab,
 }
 
@@ -105,29 +109,153 @@ local function rgb(r: number, g: number, b: number): Color3
 	return Color3.fromRGB(r, g, b)
 end
 
--- Footprint sizes (w×h cells): armour is bulky (2-wide), weapons are tall
--- 1-wide (dagger 1×2, one-hand sword 1×3, two-hander 1×4), rings/consumables 1×1.
-InventoryConfig.ITEMS = {
-	-- Armour (armorRating feeds Physical Damage Reduction)
-	{ id = "knight_helm",    name = "Knight Helm",     category = "Helmet",     icon = "\u{26D1}", color = rgb(150,155,165), stackable = false, w = 2, h = 2, armorRating = 8 },
-	{ id = "iron_chestplate",name = "Iron Chestplate", category = "Chestplate", icon = "\u{1F455}", color = rgb(120,130,150), stackable = false, w = 2, h = 3, armorRating = 30 },
-	{ id = "iron_pants",     name = "Iron Greaves",    category = "Pants",      icon = "\u{1F456}", color = rgb(120,130,150), stackable = false, w = 2, h = 3, armorRating = 18 },
-	{ id = "iron_boots",     name = "Iron Boots",      category = "Boots",      icon = "\u{1F462}", color = rgb(120,130,150), stackable = false, w = 2, h = 2, armorRating = 10 },
-	{ id = "leather_gloves", name = "Leather Gloves",  category = "Gloves",     icon = "\u{1F9E4}", color = rgb(120, 80, 55), stackable = false, w = 2, h = 2, armorRating = 4 },
-	-- Jewellery (attribute mods)
-	{ id = "gold_pendant",   name = "Gold Pendant",    category = "Pendant",    icon = "\u{1F4FF}", color = rgb(220,190,110), stackable = false, w = 1, h = 1, attributeMods = { Will = 3 } },
-	{ id = "ruby_ring",      name = "Ruby Ring",       category = "Ring",       icon = "\u{1F48D}", color = rgb(180, 60, 70), stackable = false, w = 1, h = 1, attributeMods = { Will = 2 } },
-	{ id = "silver_ring",    name = "Silver Ring",     category = "Ring",       icon = "\u{1F48D}", color = rgb(190,195,205), stackable = false, w = 1, h = 1, attributeMods = { Knowledge = 2 } },
-	-- Weapons (attribute mods while held)
-	{ id = "stiletto",       name = "Stiletto",        category = "Weapon",     icon = "\u{1F5E1}", color = rgb(100,100,110), stackable = false, w = 1, h = 2, attributeMods = { Agility = 3 } },
-	{ id = "greatsword",     name = "Greatsword",      category = "Weapon",     icon = "\u{2694}",  color = rgb(110,115,125), stackable = false, w = 1, h = 4, attributeMods = { Strength = 5 } },
-	{ id = "iron_sword",     name = "Iron Sword",      category = "Weapon",     icon = "\u{1F5E1}", color = rgb(170,175,185), stackable = false, w = 1, h = 3, attributeMods = { Strength = 2 } },
-	-- Consumables (stackable, 1×1)
-	{ id = "health_potion",  name = "Health Potion",   category = "Consumable", icon = "\u{1F9EA}", color = rgb(180, 60, 70), stackable = true, maxStack = 99, w = 1, h = 1 },
-	{ id = "bandage",        name = "Bandage",         category = "Consumable", icon = "\u{1FA79}", color = rgb(220,220,210), stackable = true, maxStack = 99, w = 1, h = 1 },
-	{ id = "throwing_knife", name = "Throwing Knife",  category = "Consumable", icon = "\u{1F52A}", color = rgb(160,165,175), stackable = true, maxStack = 99, w = 1, h = 1 },
-	{ id = "torch",          name = "Torch",           category = "Consumable", icon = "\u{1F526}", color = rgb(230,160, 70), stackable = true, maxStack = 99, w = 1, h = 1 },
-} :: { ItemDef }
+-- ── Item catalogue (bridged from ItemData) ───────────────────────────────────
+-- The catalogue is generated at require time from ReplicatedStorage.ItemData —
+-- the wiki-sourced item database (real names, uploaded icons, real stats). This
+-- module remains the inventory-facing contract (equip categories, footprints,
+-- stacking); ItemData remains the single source of truth for item data.
+--
+-- Headless note: in the lune test harness ItemData isn't reachable, so the
+-- pcall fails and ITEMS stays empty — the grid maths below is pure and tests
+-- inject their own fake defs.
+
+-- ItemData armor slotType -> equip category.
+local ARMOR_SLOT_TO_CATEGORY: { [string]: ItemCategory } = {
+	Head = "Helmet",
+	Chest = "Chestplate",
+	Legs = "Pants",
+	Foot = "Boots",
+	Hands = "Gloves",
+}
+
+-- Subtle slot tints per category (flat darks, no gradients).
+local CATEGORY_TINT: { [string]: Color3 } = {
+	Helmet = rgb(150, 155, 165),
+	Chestplate = rgb(120, 130, 150),
+	Pants = rgb(120, 130, 150),
+	Boots = rgb(120, 130, 150),
+	Gloves = rgb(120, 80, 55),
+	Weapon = rgb(140, 145, 155),
+	Consumable = rgb(180, 60, 70),
+	Gem = rgb(80, 120, 210),
+	Treasure = rgb(220, 190, 110),
+}
+
+-- The equip-system category for an ItemData def. Shields share the Weapon slots;
+-- throwables and utility tools count as Consumable so they work from quick banks.
+local function uiCategory(def: any): ItemCategory
+	local cat = def.category
+	if cat == "Armor" then
+		local slot = def.armor and def.armor.slotType
+		return ARMOR_SLOT_TO_CATEGORY[slot] or "Chestplate"
+	elseif cat == "Weapon" then
+		if def.subtype == "Throwable" then
+			return "Consumable"
+		end
+		return "Weapon"
+	elseif cat == "Shield" then
+		return "Weapon"
+	elseif cat == "Consumable" or cat == "Utility" then
+		return "Consumable"
+	elseif cat == "Gem" then
+		return "Gem"
+	end
+	return "Treasure"
+end
+
+-- Grid footprint (w×h cells) for an ItemData def, by category/subtype: armour is
+-- 2-wide, two-handers 1×4, one-handers 1×3, daggers 1×2, small loot 1×1.
+local function footprintFor(def: any): (number, number)
+	local cat, sub, id = def.category, def.subtype, def.id
+	if cat == "Armor" then
+		local slot = def.armor and def.armor.slotType
+		if slot == "Chest" then
+			return 2, 3
+		end
+		return 2, 2
+	elseif cat == "Shield" then
+		if id == "pavise" then
+			return 2, 3
+		end
+		return 2, 2
+	elseif cat == "Weapon" then
+		if sub == "Dagger" then
+			return 1, 2
+		elseif sub == "Throwable" then
+			return 1, 1
+		elseif sub == "Crossbow" then
+			return 2, 3
+		elseif sub == "Bow" or sub == "Polearm" or sub == "Staff" then
+			return 1, 4
+		elseif sub == "Magic" then
+			if id == "spellbook" then
+				return 2, 2
+			end
+			return 1, 1 -- crystal ball
+		end
+		-- Sword / Axe / Mace: hand type decides.
+		local twoH = def.weapon and def.weapon.handType == "Two Handed"
+		if twoH then
+			return 1, 4
+		end
+		return 1, 3
+	elseif cat == "Utility" then
+		if id == "torch" then
+			return 1, 2
+		elseif id == "pickaxe" then
+			return 1, 3
+		elseif id == "campfire_kit" or id == "hunting_trap" then
+			return 2, 2
+		end
+		return 1, 1
+	elseif cat == "Treasure" then
+		if id == "gold_bowl" or id == "gold_candelabra" or id == "gold_crown" then
+			return 2, 2
+		elseif id == "gold_chalice" or id == "silver_chalice" or id == "gold_waterpot"
+			or id == "gold_candle_holder" or id == "ceremonial_dagger" then
+			return 1, 2
+		end
+		return 1, 1
+	end
+	return 1, 1 -- Gem / Consumable / default
+end
+
+InventoryConfig.ITEMS = {} :: { ItemDef }
+do
+	local ok, all = pcall(function()
+		local ReplicatedStorage = game:GetService("ReplicatedStorage")
+		return require(ReplicatedStorage:WaitForChild("ItemData")).all()
+	end)
+	if ok and type(all) == "table" then
+		-- Stable alphabetical order so UIs and debug listings are deterministic.
+		local list: { any } = {}
+		for _, def in all :: { [string]: any } do
+			table.insert(list, def)
+		end
+		table.sort(list, function(a, b)
+			return a.id < b.id
+		end)
+		for _, def in list do
+			local category = uiCategory(def)
+			local w, h = footprintFor(def)
+			local stackable = (def.stackSize or 1) > 1
+			table.insert(InventoryConfig.ITEMS, {
+				id = def.id,
+				name = def.displayName,
+				category = category,
+				icon = "?", -- legacy text fallback; imageId is what renders
+				color = CATEGORY_TINT[category] or rgb(140, 140, 150),
+				stackable = stackable,
+				maxStack = if stackable then def.stackSize else nil,
+				imageId = def.icon, -- resolved "rbxassetid://<imageId>" from ItemData
+				w = w,
+				h = h,
+				armorRating = def.armorRating,
+				attributeMods = def.modifiers,
+			})
+		end
+	end
+end
 
 -- id -> ItemDef lookup, built once.
 InventoryConfig.byId = {} :: { [string]: ItemDef }

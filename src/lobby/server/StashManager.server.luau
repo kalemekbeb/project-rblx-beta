@@ -55,16 +55,17 @@ local function stack(defId: string, count: number?): ItemStack
 	return { defId = defId, count = count or 1 }
 end
 
--- Demo vault contents so the stash isn't empty before run-loot transfer exists.
+-- Demo vault contents so the stash isn't empty before the first extraction.
+-- Real ItemData ids; stack counts respect the wiki stack sizes (heals cap at 3).
 local function freshState(): StashState
 	local s: StashState = { grid = {}, coins = 2500 }  -- demo coins out of 10,000
-	s.grid[1]  = stack("iron_sword")
-	s.grid[2]  = stack("knight_helm")
-	s.grid[3]  = stack("ruby_ring")
-	s.grid[11] = stack("health_potion", 40)
-	s.grid[12] = stack("bandage", 25)
-	s.grid[13] = stack("throwing_knife", 60)
-	s.grid[21] = stack("gold_pendant")
+	s.grid[1]  = stack("arming_sword")
+	s.grid[2]  = stack("kettle_hat")
+	s.grid[3]  = stack("ruby")
+	s.grid[11] = stack("potion_of_healing", 3)
+	s.grid[12] = stack("bandage", 3)
+	s.grid[13] = stack("throwing_knife", 2)
+	s.grid[21] = stack("gem_necklace")
 	return s
 end
 
