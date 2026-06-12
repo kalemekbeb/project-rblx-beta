@@ -28,3 +28,4 @@ playtest_results.json
 # Personal / non-project files that shouldn't ship in the repo
 *.pdf
 message.txt
+.gstack/
