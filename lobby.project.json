@@ -10,6 +10,9 @@
       "LobbyShared": {
         "$path": "src/lobby/shared"
       },
+      "ItemData": {
+        "$path": "src/ItemData"
+      },
       "Packages": {
         "$path": "Packages"
       }
