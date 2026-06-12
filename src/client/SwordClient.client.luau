@@ -12,6 +12,10 @@ local player = Players.LocalPlayer
 print("[SwordClient] script started")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared:WaitForChild("Config"))
+-- Base melee reach (studs) used by the wall-collision raycast; mirrors the
+-- server hitbox length so a swing cancels at the same distance it would land.
+local SWORD_REACH = GameConfig.SWORD.SEGMENT_RAY_LENGTH
 
 -- ── Server event ─────────────────────────────────────────────────────────────
 
@@ -209,6 +213,11 @@ local thrustDelta = 0
 -- Current attack style — updated on equip from the Tool's AttackStyle attribute.
 local currentAttackStyle: string = "swing"
 
+-- Per-weapon reach multiplier, read from the Tool's ReachMultiplier on equip.
+-- Scales the wall-collision raycast so a short dagger cancels nearer to a wall
+-- than a long sword.
+local currentReachMult: number = 1
+
 RunService.RenderStepped:Connect(function()
 	local cam = workspace.CurrentCamera
 	if not cam then return end
@@ -241,6 +250,58 @@ local function lerp(a: number, b: number, t: number): number
 	return a + (b - a) * t
 end
 
+-- ── Wall-collision cancel ─────────────────────────────────────────────────────
+-- True when collidable world geometry (a wall / floor / ceiling / door — anything
+-- that is NOT a character) sits within the equipped weapon's reach along the aim
+-- line. Used to cancel a swing that would just bury the blade in a wall.
+local function wallInReach(): boolean
+	local char = player.Character
+	if not char then
+		return false
+	end
+	local head = char:FindFirstChild("Head")
+	local cam  = workspace.CurrentCamera
+	if not head or not head:IsA("BasePart") or not cam then
+		return false
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+	params.IgnoreWater = true
+	params.RespectCanCollide = true -- decorative / trigger parts don't block a swing
+	local reach = SWORD_REACH * currentReachMult
+	local result = workspace:Raycast(head.Position, cam.CFrame.LookVector * reach, params)
+	if not result or not result.Instance then
+		return false
+	end
+	-- A character in the path is a valid target, not a wall — let the hit land.
+	local model = result.Instance:FindFirstAncestorOfClass("Model")
+	if model and model:FindFirstChildOfClass("Humanoid") then
+		return false
+	end
+	return true
+end
+
+-- Smoothly pull every animation delta from its CURRENT value back to the idle
+-- pose. Called when a swing is interrupted by a wall, so the recoil eases out
+-- from wherever the blade was rather than snapping.
+local RECOIL_TIME = 0.20
+local function recoilToIdle()
+	local p0, y0, r0, x0, yy0, t0 = pitchDelta, yawDelta, rollDelta, xDelta, yDelta, thrustDelta
+	local elapsed = 0
+	while elapsed < RECOIL_TIME do
+		elapsed += RunService.RenderStepped:Wait()
+		local t = smoothstep(math.clamp(elapsed / RECOIL_TIME, 0, 1))
+		pitchDelta  = lerp(p0,  0, t)
+		yawDelta    = lerp(y0,  0, t)
+		rollDelta   = lerp(r0,  0, t)
+		xDelta      = lerp(x0,  0, t)
+		yDelta      = lerp(yy0, 0, t)
+		thrustDelta = lerp(t0,  0, t)
+	end
+	resetDeltas()
+end
+
 -- ── Swing (swords / slashing weapons) ────────────────────────────────────────
 
 local WINDUP_TIME  = 0.28
@@ -268,9 +329,15 @@ local function playSwing()
 	pitchDelta = WINDUP_PITCH
 	rollDelta  = WINDUP_ROLL
 
-	-- Phase 2: slash — snappy diagonal sweep
+	-- Phase 2: slash — snappy diagonal sweep. A wall in the blade's path cancels
+	-- the strike and recoils to idle (you can't slash through a wall).
 	elapsed = 0
 	while elapsed < SLASH_TIME do
+		if wallInReach() then
+			recoilToIdle()
+			isSwinging = false
+			return
+		end
 		elapsed += RunService.RenderStepped:Wait()
 		local t = smoothstep(math.clamp(elapsed / SLASH_TIME, 0, 1))
 		pitchDelta = lerp(WINDUP_PITCH, SLASH_PITCH, t)
@@ -348,9 +415,15 @@ local function playJab()
 	yawDelta    = STAB_RAISE_YAW
 	rollDelta   = STAB_RAISE_ROLL
 
-	-- Phase 2: plunge — vicious downward stab toward crosshair
+	-- Phase 2: plunge — vicious downward stab toward crosshair. Cancels to idle
+	-- if the point would drive into a wall.
 	elapsed = 0
 	while elapsed < STAB_PLUNGE_TIME do
+		if wallInReach() then
+			recoilToIdle()
+			isSwinging = false
+			return
+		end
 		elapsed += RunService.RenderStepped:Wait()
 		local t = smoothstep(math.clamp(elapsed / STAB_PLUNGE_TIME, 0, 1))
 		yDelta      = lerp(STAB_RAISE_Y,     STAB_PLUNGE_Y, t)
@@ -713,6 +786,7 @@ local function hookSword(tool: Tool)
 	tool.Equipped:Connect(function()
 		syncViewmodelMesh(tool)
 		currentAttackStyle = tool:GetAttribute("AttackStyle") or "swing"
+		currentReachMult   = tool:GetAttribute("ReachMultiplier") or 1
 
 		-- Swap idle stance to match the weapon type.
 		if currentAttackStyle == "jab" then
