@@ -20,6 +20,7 @@
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
@@ -36,6 +37,8 @@ local busy: { [Player]: boolean } = {}
 local hotToken: { [Player]: number } = {}
 -- Torch melee cooldown stamps.
 local meleeAt: { [Player]: number } = {}
+-- Live protection-shield bubble per player (so a re-drink replaces it).
+local shieldBubble: { [Player]: BasePart } = {}
 
 -- The player's live humanoid + root part, or nil when dead/missing.
 local function living(player: Player): (Humanoid?, Model?, BasePart?)
@@ -237,19 +240,93 @@ local function healOverTime(player: Player)
 	end)
 end
 
+-- Protection bubble: a translucent blue forcefield oval around the drinker for
+-- the shield's duration. It's parented to WORKSPACE (not the character) and
+-- welded to the root, so the default first-person camera — which hides the
+-- local character's OWN parts — leaves it visible to the owner as well.
+local function clearShieldBubble(player: Player)
+	local bubble = shieldBubble[player]
+	if not bubble then
+		return
+	end
+	shieldBubble[player] = nil
+	if bubble.Parent then
+		local tw = TweenService:Create(bubble, TweenInfo.new(0.35), {
+			Transparency = 1,
+			Size = Vector3.new(0.5, 0.5, 0.5),
+		})
+		tw.Completed:Connect(function()
+			bubble:Destroy()
+		end)
+		tw:Play()
+	end
+end
+
+local function spawnShieldBubble(player: Player, char: Model, duration: number)
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp or not hrp:IsA("BasePart") then
+		return
+	end
+	-- Replace any prior bubble (re-drink) instantly.
+	local prior = shieldBubble[player]
+	if prior then
+		shieldBubble[player] = nil
+		prior:Destroy()
+	end
+
+	local bubble = Instance.new("Part")
+	bubble.Name = "ProtectionBubble"
+	bubble.Shape = Enum.PartType.Ball
+	bubble.Color = Color3.fromRGB(80, 150, 255)
+	bubble.Material = Enum.Material.ForceField
+	bubble.Transparency = 0.3
+	bubble.CanCollide = false
+	bubble.CanQuery = false -- never block sword / throw raycasts
+	bubble.CanTouch = false
+	bubble.CastShadow = false
+	bubble.Massless = true
+	bubble.CFrame = (hrp :: BasePart).CFrame
+	bubble.Parent = workspace
+
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = hrp :: BasePart
+	weld.Part1 = bubble
+	weld.Parent = bubble
+
+	local light = Instance.new("PointLight")
+	light.Color = Color3.fromRGB(90, 160, 255)
+	light.Brightness = 1.2
+	light.Range = 10
+	light.Parent = bubble
+
+	-- Pop-in to a taller-than-wide oval.
+	bubble.Size = Vector3.new(0.5, 0.5, 0.5)
+	TweenService:Create(bubble, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Size = Vector3.new(7, 8.5, 7),
+	}):Play()
+
+	shieldBubble[player] = bubble
+	-- Backstop: if the owner dies (weld breaks) the cleanup logic may miss it.
+	Debris:AddItem(bubble, duration + 1)
+end
+
 -- Potion of Protection: a flat 10 HP physical shield for 24s (wiki). Stored as a
--- ShieldHP attribute; PlayerLoadout.applyDamage drains it before armour DR.
+-- ShieldHP attribute; PlayerLoadout.applyDamage drains it before armour DR. A
+-- blue forcefield oval visualises the shield for its duration.
 local function protection(player: Player)
 	local _, char = living(player)
 	if not char then
 		return
 	end
-	local token = ((char :: Model):GetAttribute("ShieldToken") or 0) :: number + 1
-	;(char :: Model):SetAttribute("ShieldToken", token)
-	;(char :: Model):SetAttribute("ShieldHP", CFG.PROTECTION_SHIELD_HP)
+	local c = char :: Model
+	local token = ((c:GetAttribute("ShieldToken") or 0) :: number) + 1
+	c:SetAttribute("ShieldToken", token)
+	c:SetAttribute("ShieldHP", CFG.PROTECTION_SHIELD_HP)
+	spawnShieldBubble(player, c, CFG.PROTECTION_DURATION)
 	task.delay(CFG.PROTECTION_DURATION, function()
-		if (char :: Model).Parent and (char :: Model):GetAttribute("ShieldToken") == token then
-			(char :: Model):SetAttribute("ShieldHP", nil)
+		if c.Parent and c:GetAttribute("ShieldToken") == token then
+			c:SetAttribute("ShieldHP", nil)
+			clearShieldBubble(player)
 		end
 	end)
 end
@@ -464,6 +541,11 @@ Players.PlayerRemoving:Connect(function(player)
 	busy[player] = nil
 	hotToken[player] = nil
 	meleeAt[player] = nil
+	local bubble = shieldBubble[player]
+	if bubble then
+		bubble:Destroy()
+	end
+	shieldBubble[player] = nil
 end)
 
 return ConsumableEffects

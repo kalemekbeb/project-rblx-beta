@@ -29,7 +29,11 @@ local ExtractionPortal = {}
 local PILLAR_HEIGHT  = 3.5               -- slim rectangular pillar, a tad taller than half-height
 local PILLAR_WIDTH   = 1.5               -- slim footprint (taller-than-wide silhouette)
 local EMERGE_TIME    = 1.4               -- seconds for the pillar to rise from the floor
-local PORTAL_FORWARD = 6                 -- studs in front of the pillar the portal blooms
+-- Sit the portal flush against the pillar's front (-Z) face rather than floating
+-- away from it: pillar half-width (PILLAR_WIDTH/2 = 0.75) + portal disc half-
+-- thickness (mesh Z scale 1.4 / 2 = 0.7) ≈ 1.45, so the disc's back just meets
+-- the side of the pillar.
+local PORTAL_FORWARD = 1.45              -- studs from pillar centre → portal flush with its side
 local PORTAL_HEIGHT  = 2.7               -- centre height of the upright oval (bottom sits ~floor level)
 local PILLAR_DARK    = Color3.fromRGB(12, 14, 30)   -- blue-black stone
 local CRACK_BLUE     = Color3.fromRGB(45, 150, 255)  -- glowing crack veins

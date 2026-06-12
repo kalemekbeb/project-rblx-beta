@@ -12,6 +12,7 @@
 --                    (ok: boolean, err: string?) out. Action types:
 --                      move      { from = Ref, to = Ref }
 --                      rightClick{ ref = Ref }
+--                      drop      { ref = Ref }   — spill the stack on the floor
 --                      cycleBank { bank = "A" | "B" }
 --                      useActive { bank = "A" | "B" }
 --                    where Ref = { zone = "grid"|"equip"|"quick", index = number|string }
@@ -29,6 +30,8 @@ local InventoryGrid   = require(LobbyShared:WaitForChild("InventoryGrid"))
 local Shared          = ReplicatedStorage:WaitForChild("Shared")
 -- Server sibling: applies the actual consumable/throwable effects on use.
 local ConsumableEffects = require(script.Parent:WaitForChild("Modules"):WaitForChild("ConsumableEffects"))
+-- Spawns dropped-item pickups on the dungeon floor (shift+RMB).
+local DroppedItem = require(script.Parent:WaitForChild("ModularDungeon"):WaitForChild("DroppedItem"))
 
 type ItemStack    = InventoryConfig.ItemStack
 type ItemCategory = InventoryConfig.ItemCategory
@@ -188,6 +191,66 @@ local function doRightClick(s: InvState, ref: Ref): (boolean, string?)
 		if not dest then return false, "Inventory full" end
 		return doMove(s, ref, { zone = "grid", index = dest })
 	end
+end
+
+-- ── Drop to the dungeon floor (shift+RMB) ────────────────────────────────────
+-- Floor CFrame a few studs in front of the player's feet (raycast down to the
+-- real floor; falls back to just below the root if nothing is hit).
+local function dropCFrameFor(player: Player): CFrame?
+	local char = player.Character
+	if not char then
+		return nil
+	end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp or not hrp:IsA("BasePart") then
+		return nil
+	end
+	local front = hrp.Position + hrp.CFrame.LookVector * 3
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char :: Instance }
+	params.IgnoreWater = true
+	local hit = workspace:Raycast(front + Vector3.new(0, 3, 0), Vector3.new(0, -24, 0), params)
+	local y = hit and hit.Position.Y or (hrp.Position.Y - 2.5)
+	return CFrame.new(front.X, y, front.Z)
+end
+
+-- The world container dropped pickups live under (kept beside the dungeon so a
+-- run teardown removes them too).
+local function dropContainer(): Instance
+	local dungeon = workspace:FindFirstChild("Dungeon")
+	local host = dungeon or workspace
+	local folder = host:FindFirstChild("DroppedItems")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "DroppedItems"
+		folder.Parent = host
+	end
+	return folder
+end
+
+-- Drop the whole stack at `ref` onto the floor as a pickup. The slot is cleared
+-- and the item reappears as a ground pickup (E to take it back).
+local function doDrop(player: Player, s: InvState, ref: Ref): (boolean, string?)
+	local item = getCell(s, ref)
+	if not item then
+		return false, "Empty"
+	end
+	local cf = dropCFrameFor(player)
+	if not cf then
+		return false, "No character"
+	end
+	if ref.zone == "grid" then
+		s.grid[ref.index] = nil
+	elseif ref.zone == "quick" then
+		s.quick[ref.index] = nil
+	elseif ref.zone == "equip" then
+		s.equip[ref.index] = nil
+	else
+		return false, "Bad zone"
+	end
+	DroppedItem.spawn(dropContainer(), cf, item.defId, item.count)
+	return true
 end
 
 -- Advance the active slot within a bank, looping.
@@ -431,6 +494,9 @@ InventoryAction.OnServerInvoke = function(player: Player, action: any): (boolean
 	elseif action.type == "rightClick" then
 		if not validRef(s, action.ref) then return false, "Bad ref" end
 		ok, err = doRightClick(s, action.ref)
+	elseif action.type == "drop" then
+		if not validRef(s, action.ref) then return false, "Bad ref" end
+		ok, err = doDrop(player, s, action.ref)
 	elseif action.type == "cycleBank" then
 		if action.bank ~= "A" and action.bank ~= "B" then
 			return false, "Bad bank"

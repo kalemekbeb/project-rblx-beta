@@ -603,7 +603,11 @@ for _, t in pairs(slotsByKey) do
 	t.button.MouseButton2Click:Connect(function()
 		if not isOpen then return end
 		local ir = itemRefAt(t)
-		if ir then
+		if not ir then return end
+		-- Shift+RMB drops the stack on the dungeon floor; plain RMB equips/unequips.
+		if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.RightShift) then
+			invoke({ type = "drop", ref = ir })
+		else
 			invoke({ type = "rightClick", ref = ir })
 		end
 	end)
@@ -1062,12 +1066,19 @@ local function renderChest()
 			end
 			hideTooltip()
 		end)
+		-- LMB starts a drag (drop onto the bag to take); RMB takes immediately.
 		tile.MouseButton1Down:Connect(function()
 			chestDragIndex = index
 			ghost.Size = tile.Size
 			drawItemIcon(ghostSil, def, COL.silFill)
 			ghost.BackgroundColor3 = def and def.color:Lerp(COL.header, 0.55) or COL.header
 			ghost.Visible = true
+		end)
+		tile.MouseButton2Click:Connect(function()
+			if chestKey then
+				hideTooltip()
+				chestInvoke({ type = "take", key = chestKey, index = index, targetIndex = nil })
+			end
 		end)
 
 		table.insert(chestTiles, tile)
@@ -1131,20 +1142,19 @@ closeBtn.MouseButton1Click:Connect(function()
 	if exitChestMode then exitChestMode() end
 end)
 
--- Release a chest drag: take if dropped on the bag (into that exact slot when it's
--- a grid cell), or if it was a click in place. Dropped on nothing → stays in the
--- chest (nothing vanishes).
+-- Release a chest drag: take only if dropped on the bag (into that exact slot when
+-- it's a grid cell). Dropped on nothing → stays in the chest (nothing vanishes).
 UserInputService.InputEnded:Connect(function(input: InputObject)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 and chestDragIndex then
 		local idx = chestDragIndex
 		chestDragIndex = nil
 		ghost.Visible = false
 		ghost.Size = UDim2.fromOffset(GRID_CELL, GRID_CELL) -- chest drags resize it
-		local droppedOnBag = hoverTarget ~= nil
-		local clickedInPlace = chestHoverIndex == idx
-		if (droppedOnBag or clickedInPlace) and chestKey then
+		-- Take only when DRAGGED onto the bag. A click-in-place no longer takes
+		-- (use RMB for an instant take) so LMB is drag-only.
+		if hoverTarget ~= nil and chestKey then
 			local target: number? = nil
-			if hoverTarget and hoverTarget.ref.zone == "grid" then
+			if hoverTarget.ref.zone == "grid" then
 				target = hoverTarget.ref.index
 			end
 			chestInvoke({ type = "take", key = chestKey, index = idx, targetIndex = target })
