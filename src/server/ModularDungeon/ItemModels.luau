@@ -54,7 +54,7 @@ local function colorFor(def: any): Color3
 		return Color3.fromRGB(50, 110, 230) -- blue sapphire / default
 	elseif def.category == "Consumable" then
 		if id == "potion_of_invisibility" then return Color3.fromRGB(90, 210, 220) end
-		if id == "potion_of_protection" then return Color3.fromRGB(225, 200, 90) end
+		if id == "potion_of_protection" then return Color3.fromRGB(80, 150, 255) end -- matches the shield oval
 		return Color3.fromRGB(210, 70, 80) -- healing / default red
 	elseif def.category == "Treasure" then
 		if string.find(id, "silver") then return SILVER end

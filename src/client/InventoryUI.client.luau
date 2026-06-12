@@ -718,7 +718,10 @@ local function releaseCharge(send: boolean)
 	end
 	if send then
 		local c = math.clamp((os.clock() - cs.t0) / CHARGE_TIME, 0, 1)
-		invoke({ type = "useActive", bank = cs.bank, charge = c })
+		-- Send the crosshair direction (camera look, with pitch) so the throw
+		-- travels where the player is aiming, not flat along the body's facing.
+		local cam = workspace.CurrentCamera
+		invoke({ type = "useActive", bank = cs.bank, charge = c, aim = cam and cam.CFrame.LookVector or nil })
 	end
 end
 

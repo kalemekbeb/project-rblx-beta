@@ -1,8 +1,9 @@
 --!strict
 -- ConsumableEffects.luau (ModuleScript)
 -- SERVER-side effects for quick-slot consumables and throwables. InventoryManager
--- calls ConsumableEffects.use(player, defId, charge) when the player uses their
--- active quick item; the stack is only consumed when this returns true, so "no
+-- calls ConsumableEffects.use(player, defId, charge, aim) when the player uses
+-- their active quick item (aim = the client's crosshair direction for throws);
+-- the stack is only consumed when this returns true, so "no
 -- effect" situations (full health, busy, unknown item) never waste a charge.
 --
 -- Effects (values in Config.CONSUMABLES; damage from ItemData wiki stats):
@@ -20,6 +21,7 @@
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -251,6 +253,15 @@ local function clearShieldBubble(player: Player)
 	end
 	shieldBubble[player] = nil
 	if bubble.Parent then
+		-- Fade the inward-facing inner shell out in lockstep with the outer.
+		local inner = bubble:FindFirstChild("Inner")
+		if inner and inner:IsA("BasePart") then
+			TweenService:Create(inner, TweenInfo.new(0.35), { Transparency = 1 }):Play()
+			local im = inner:FindFirstChildOfClass("SpecialMesh")
+			if im then
+				TweenService:Create(im, TweenInfo.new(0.35), { Scale = Vector3.new(-0.5, 0.5, 0.5) }):Play()
+			end
+		end
 		local tw = TweenService:Create(bubble, TweenInfo.new(0.35), {
 			Transparency = 1,
 			Size = Vector3.new(0.5, 0.5, 0.5),
@@ -299,11 +310,38 @@ local function spawnShieldBubble(player: Player, char: Model, duration: number)
 	light.Range = 10
 	light.Parent = bubble
 
-	-- Pop-in to a taller-than-wide oval.
+	-- Inner shell: an INWARD-facing copy of the oval. A normal part/ball is
+	-- back-face culled, so when the camera sits inside the bubble (first person)
+	-- the outer shell renders nothing. A SpecialMesh sphere with a negated axis
+	-- flips the winding so its faces point inward — visible from inside. (Each
+	-- shell is culled in the other's view, so they never z-fight.)
+	local inner = Instance.new("Part")
+	inner.Name = "Inner"
+	inner.Size = Vector3.new(1, 1, 1)
+	inner.Color = bubble.Color
+	inner.Material = Enum.Material.ForceField
+	inner.Transparency = 0.45
+	inner.CanCollide = false
+	inner.CanQuery = false
+	inner.CanTouch = false
+	inner.CastShadow = false
+	inner.Massless = true
+	inner.CFrame = (hrp :: BasePart).CFrame
+	inner.Parent = bubble
+	local innerMesh = Instance.new("SpecialMesh")
+	innerMesh.MeshType = Enum.MeshType.Sphere
+	innerMesh.Scale = Vector3.new(-0.5, 0.5, 0.5) -- negative X → normals face inward
+	innerMesh.Parent = inner
+	local innerWeld = Instance.new("WeldConstraint")
+	innerWeld.Part0 = hrp :: BasePart
+	innerWeld.Part1 = inner
+	innerWeld.Parent = inner
+
+	-- Pop-in to a taller-than-wide oval (outer Size + inner mesh Scale together).
 	bubble.Size = Vector3.new(0.5, 0.5, 0.5)
-	TweenService:Create(bubble, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-		Size = Vector3.new(7, 8.5, 7),
-	}):Play()
+	local popIn = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	TweenService:Create(bubble, popIn, { Size = Vector3.new(7, 8.5, 7) }):Play()
+	TweenService:Create(innerMesh, popIn, { Scale = Vector3.new(-7, 8.5, 7) }):Play()
 
 	shieldBubble[player] = bubble
 	-- Backstop: if the owner dies (weld breaks) the cleanup logic may miss it.
@@ -360,12 +398,45 @@ local function invisibility(player: Player)
 	end)
 end
 
+-- Attach an E "Take" prompt to a landed throwable. Picking it up returns ONE
+-- unit of `defId` (the thrown unit was already spent from the stack) to whoever
+-- grabs it, then removes the world projectile.
+local function addThrowPickup(blade: BasePart, defId: string)
+	local def = ItemData.getItem(defId)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ObjectText = (def and def.displayName) or "Item"
+	prompt.ActionText = "Take"
+	prompt.KeyboardKeyCode = Enum.KeyCode.E
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 7
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = blade
+	local taken = false
+	prompt.Triggered:Connect(function(grabber: Player)
+		if taken then
+			return
+		end
+		local f = ServerStorage:FindFirstChild("InventoryAddItem")
+		if f and f:IsA("BindableFunction") then
+			local ok, added = pcall(function()
+				return f:Invoke(grabber, defId, 1)
+			end)
+			if ok and type(added) == "number" and added > 0 then
+				taken = true
+				blade:Destroy()
+			end
+		end
+	end)
+end
+
 -- ── Charge-up throwables ──────────────────────────────────────────────────────
 -- charge 0..1 (hold time / CHARGE_TIME, clamped by the server): speed lerps
 -- MIN→MAX and an anti-gravity force scales with charge, so a full charge flies
--- fast and dead straight while a quick flick lobs in an arc.
-local function makeThrow(defId: string): (Player, number?) -> (boolean, string?)
-	return function(player: Player, charge: number?): (boolean, string?)
+-- fast and dead straight while a quick flick lobs in an arc. On landing a torch
+-- drops to the floor and keeps glowing; a knife sticks where it lands. Both can
+-- be picked back up with E — unless they hit an enemy, which despawns them.
+local function makeThrow(defId: string): (Player, number?, Vector3?) -> (boolean, string?)
+	return function(player: Player, charge: number?, aim: Vector3?): (boolean, string?)
 		local _, char, hrp = living(player)
 		if not char or not hrp then
 			return false, "No character"
@@ -378,7 +449,18 @@ local function makeThrow(defId: string): (Player, number?) -> (boolean, string?)
 		local damage = (def and def.weapon and def.weapon.physicalBaseDamage) or 10
 		local isTorch = defId == "torch"
 
-		local look = hrp.CFrame.LookVector
+		-- Aim along the player's CROSSHAIR (camera look, which includes up/down
+		-- pitch) so throws from high/low ground travel toward the reticle. Fall
+		-- back to the head, then the flat root forward, if no aim was sent. With
+		-- gravity compensation scaling by charge, a full charge then flies dead
+		-- straight along this line; a weak throw droops below it.
+		local look: Vector3
+		if typeof(aim) == "Vector3" and aim.Magnitude > 1e-3 then
+			look = aim.Unit
+		else
+			local head = char:FindFirstChild("Head") :: BasePart?
+			look = (head and head.CFrame.LookVector) or hrp.CFrame.LookVector
+		end
 		local blade = Instance.new("Part")
 		blade.Name = "Thrown_" .. defId
 		blade.Size = if isTorch then Vector3.new(0.25, 0.25, 1.5) else Vector3.new(0.2, 0.2, 1.2)
@@ -423,31 +505,62 @@ local function makeThrow(defId: string): (Player, number?) -> (boolean, string?)
 		force.Force = Vector3.new(0, workspace.Gravity * mass * c, 0)
 		force.Parent = blade
 
+		local PICKUP_LIFETIME = 30 -- a landed throwable waits this long to be grabbed
+
+		local landed = false
 		local hitOnce = false
 		blade.Touched:Connect(function(hit: BasePart)
 			if hitOnce then
 				return
 			end
-			local model = hit:FindFirstAncestorOfClass("Model")
-			if not model or model == char then
-				return -- don't hit yourself
+			if hit:IsDescendantOf(char) then
+				return -- never collide with the thrower
 			end
-			local hum = model:FindFirstChildOfClass("Humanoid")
+			local model = hit:FindFirstAncestorOfClass("Model")
+			local hum = model and model:FindFirstChildOfClass("Humanoid")
 			if hum and hum.Health > 0 then
+				-- Enemy/player hit: deal damage and despawn (no pickup).
 				hitOnce = true
-				if Players:GetPlayerFromCharacter(model) then
+				if Players:GetPlayerFromCharacter(model :: Instance) then
 					PlayerLoadout.applyDamage(hum, damage) -- armour applies
 				else
 					hum:TakeDamage(damage) -- monsters take it raw
 				end
 				blade:Destroy()
-			elseif hit.CanCollide then
-				hitOnce = true -- stuck in a wall (a torch keeps glowing a moment)
+				return
+			end
+			if not hit.CanCollide then
+				return -- pass through non-solid props
+			end
+
+			-- Landed on world geometry.
+			hitOnce = true
+			landed = true
+			force:Destroy() -- end the straight-line / anti-gravity assist
+			att:Destroy()
+			if isTorch then
+				-- Torch: fall to the floor under gravity and keep lighting the area.
+				blade.CanCollide = true
+				-- Kill the horizontal carry so it drops near the impact, not past it.
+				blade.AssemblyLinearVelocity = Vector3.new(0, math.min(blade.AssemblyLinearVelocity.Y, 0), 0)
+				task.delay(1.5, function()
+					if blade.Parent then
+						blade.Anchored = true -- settle once it's on the floor
+					end
+				end)
+			else
+				-- Throwing knife / axe: stick where it landed.
 				blade.Anchored = true
-				Debris:AddItem(blade, if isTorch then 5 else 1.5)
+			end
+			addThrowPickup(blade, defId)
+			Debris:AddItem(blade, PICKUP_LIFETIME)
+		end)
+		-- A throw that never lands (flew off into the void) despawns after its flight.
+		task.delay(CFG.THROW_LIFETIME + (if isTorch then 2 else 0), function()
+			if not landed and blade.Parent then
+				blade:Destroy()
 			end
 		end)
-		Debris:AddItem(blade, CFG.THROW_LIFETIME + (if isTorch then 5 else 0))
 		return true
 	end
 end
@@ -506,7 +619,7 @@ function ConsumableEffects.torchMelee(player: Player): (boolean, string?)
 end
 
 -- ── Dispatch ──────────────────────────────────────────────────────────────────
-local EFFECTS: { [string]: (Player, number?) -> (boolean, string?) } = {
+local EFFECTS: { [string]: (Player, number?, Vector3?) -> (boolean, string?) } = {
 	bandage = function(player, _charge)
 		return makeWrapHeal(CFG.BANDAGE_HEAL, CFG.BANDAGE_TIME)(player)
 	end,
@@ -529,12 +642,12 @@ local EFFECTS: { [string]: (Player, number?) -> (boolean, string?) } = {
 
 -- Apply the effect for `defId`. Returns (ok, err); the caller only consumes the
 -- stack when ok is true, so unusable items never burn a charge.
-function ConsumableEffects.use(player: Player, defId: string, charge: number?): (boolean, string?)
+function ConsumableEffects.use(player: Player, defId: string, charge: number?, aim: Vector3?): (boolean, string?)
 	local fx = EFFECTS[defId]
 	if not fx then
 		return false, "Can't use that"
 	end
-	return fx(player, charge)
+	return fx(player, charge, aim)
 end
 
 Players.PlayerRemoving:Connect(function(player)

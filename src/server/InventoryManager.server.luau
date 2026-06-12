@@ -107,6 +107,7 @@ local function freshState(): InvState
 	-- Quick banks: A = heals, B = throwables/light. Counts respect wiki stack sizes.
 	s.quick[1] = stack("potion_of_healing", 3)
 	s.quick[2] = stack("bandage", 3)
+	s.quick[3] = stack("potion_of_protection", 3) -- TEST: draw with key 3, cycle to it
 	s.quick[4] = stack("throwing_knife", 2)
 	s.quick[5] = stack("torch", 2)
 	-- Grid: a few loose items (footprints: knife/bandage/gem 1×1, chalice 1×2)
@@ -278,7 +279,7 @@ end
 -- The effect (heal / throw / light / buff) is applied by ConsumableEffects; the
 -- stack is only consumed when the effect actually fired, so a full-health heal
 -- or an unusable item never wastes a charge.
-local function doUseActive(player: Player, s: InvState, bank: string, charge: number?): (boolean, string?)
+local function doUseActive(player: Player, s: InvState, bank: string, charge: number?, aim: Vector3?): (boolean, string?)
 	local activeIdx: number
 	if bank == "A" then
 		activeIdx = s.activeA
@@ -289,7 +290,7 @@ local function doUseActive(player: Player, s: InvState, bank: string, charge: nu
 	end
 	local item = s.quick[activeIdx]
 	if not item then return false, "Empty slot" end
-	local ok, err = ConsumableEffects.use(player, item.defId, charge)
+	local ok, err = ConsumableEffects.use(player, item.defId, charge, aim)
 	if not ok then
 		return false, err
 	end
@@ -512,7 +513,8 @@ InventoryAction.OnServerInvoke = function(player: Player, action: any): (boolean
 		end
 	elseif action.type == "useActive" then
 		local charge = if type(action.charge) == "number" then math.clamp(action.charge, 0, 1) else nil
-		ok, err = doUseActive(player, s, action.bank, charge)
+		local aim = if typeof(action.aim) == "Vector3" then action.aim :: Vector3 else nil
+		ok, err = doUseActive(player, s, action.bank, charge, aim)
 	elseif action.type == "torchMelee" then
 		-- LMB bash with a held torch: damage only, never consumes. Valid only
 		-- while the torch is actually drawn from a quick bank.
