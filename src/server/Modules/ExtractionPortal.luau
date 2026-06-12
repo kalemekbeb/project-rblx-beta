@@ -26,11 +26,11 @@ local Config  = require(Shared:WaitForChild("Config"))
 local ExtractionPortal = {}
 
 -- ── Tunables ──────────────────────────────────────────────────────────────────
-local PILLAR_HEIGHT  = 16
-local PILLAR_WIDTH   = 4
+local PILLAR_HEIGHT  = 3.5               -- slim rectangular pillar, a tad taller than half-height
+local PILLAR_WIDTH   = 1.5               -- slim footprint (taller-than-wide silhouette)
 local EMERGE_TIME    = 1.4               -- seconds for the pillar to rise from the floor
 local PORTAL_FORWARD = 6                 -- studs in front of the pillar the portal blooms
-local PORTAL_HEIGHT  = 5                 -- centre height of the oval portal
+local PORTAL_HEIGHT  = 2.7               -- centre height of the upright oval (bottom sits ~floor level)
 local PILLAR_DARK    = Color3.fromRGB(12, 14, 30)   -- blue-black stone
 local CRACK_BLUE     = Color3.fromRGB(45, 150, 255)  -- glowing crack veins
 local PORTAL_BLUE    = Color3.fromRGB(60, 175, 255)  -- bright-blue portal light
@@ -76,6 +76,11 @@ end
 
 -- Raycast down to find the floor Y under (x, z); falls back to 0 (dungeon floor
 -- convention) when nothing is hit. Excludes player characters.
+-- IMPORTANT: the ray starts just ABOVE the play plane (fromY), not way above it.
+-- Starting high (e.g. fromY+30) lands above a normal room's CEILING, so the first
+-- downward hit is the roof — which put the pillar on the ceiling. Boss rooms have
+-- a taller ceiling so the old ray cleared it and hit the floor, which is why only
+-- boss rooms worked. Starting low (below the ceiling) always finds the floor.
 local function floorY(x: number, z: number, fromY: number): number
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -86,7 +91,9 @@ local function floorY(x: number, z: number, fromY: number): number
 		end
 	end
 	params.FilterDescendantsInstances = chars
-	local result = workspace:Raycast(Vector3.new(x, fromY + 30, z), Vector3.new(0, -200, 0), params)
+	-- Origin sits a couple studs above the zone plane (player height), comfortably
+	-- under the ceiling; cast far enough down to pass the floor.
+	local result = workspace:Raycast(Vector3.new(x, fromY + 2, z), Vector3.new(0, -(fromY + 100), 0), params)
 	return result and result.Position.Y or 0
 end
 
@@ -194,7 +201,7 @@ local function openPortal(basePos: Vector3, facing: CFrame)
 	-- you walk through).
 	local mesh = Instance.new("SpecialMesh")
 	mesh.MeshType = Enum.MeshType.Sphere
-	mesh.Scale = Vector3.new(7, 10, 1.4)
+	mesh.Scale = Vector3.new(3.4, 5.2, 1.4) -- upright oval: taller than wide, ~character height
 	mesh.Parent = portal
 
 	local glow = Instance.new("PointLight")
